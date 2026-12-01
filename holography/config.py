@@ -1,5 +1,5 @@
 """Serializable job description, shared without importing the training runtime."""
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 import math
 
 
@@ -125,6 +125,23 @@ class HolographyConfig:
     model_background: bool = True
     gray_inverted: bool = True
     seed: int = 17
+
+    @classmethod
+    def defaults(cls, mode='slm1'):
+        """Fresh hardware setup. from_dict keeps the historical missing-field defaults."""
+        config = cls(mode=mode, sizing_mode='reference', slm1_distance_mm=200.,
+                     output_width=640, output_height=640, checker_cell_px=32)
+        config.resolve_target_size()
+        config.geometry_width_um, config.geometry_height_um = config.reference_size()
+        config.sampling_um, config.grid_width, config.grid_height = config.native_asm_grid()
+        return config
+
+    def native_asm_grid(self):
+        """Use the finest active hardware pitch on the shared propagation grid."""
+        pitch = min(getattr(self, key + '_pitch_um') for key in self.active_slms)
+        minimum = replace(self, sampling_um=pitch, grid_width=32, grid_height=32)
+        report = minimum.grid_report()
+        return pitch, report['width'], report['height']
 
     @classmethod
     def from_dict(cls, values):

@@ -59,7 +59,6 @@ class HolographySettings(QtCore.QObject):
         self.preview_timer = QtCore.QTimer(self)
         self.preview_timer.setSingleShot(True)
         self.preview_timer.timeout.connect(self.update_target)
-        self.set_values(HolographyConfig())
         for key, (name, choices) in CONTROLS.items():
             control = getattr(u,name)
             signal = control.currentIndexChanged if choices else control.valueChanged
@@ -117,6 +116,7 @@ class HolographySettings(QtCore.QObject):
     def set_values(self, config):
         self.loading = True
         try:
+            self.native_asm = config.native_asm_grid()
             self.profile = dict(config.geometry_profile)
             self.lut_profiles = copy.deepcopy(config.lut_profiles)
             self.lut_roi = copy.deepcopy(config.lut_roi)
@@ -154,6 +154,16 @@ class HolographySettings(QtCore.QObject):
                 self.profile = {}
                 u.mapping_confirmed.setChecked(False)
             config = u.values().resolve_target_size()
+            if key in ('mode', 'slm1_pitch_um', 'slm2_pitch_um'):
+                native = config.native_asm_grid()
+                for name, previous, updated in zip(
+                        ('sampling_um', 'grid_width', 'grid_height'), self.native_asm, native):
+                    control = getattr(u, name)
+                    if control.value() == previous:
+                        with QtCore.QSignalBlocker(control):
+                            control.setValue(updated)
+                        setattr(config, name, control.value())
+                self.native_asm = native
             reference = config.reference_size()
             if config.reference_source == 'custom':
                 pixel_note = f'自定义 {u.customWidthSpinBox.value():g} × {u.customHeightSpinBox.value():g} px × {config.reference_pitch_um:g} μm/px；'

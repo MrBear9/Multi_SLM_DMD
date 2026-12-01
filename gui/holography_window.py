@@ -73,7 +73,7 @@ class HolographyWindow(QtWidgets.QDialog):
         self.applyPreviewExposureButton.clicked.connect(lambda: self.guarded(controller.apply_preview_exposure))
         self.readGeometryExposureButton.clicked.connect(lambda: self.guarded(lambda: self.read_exposure('geometry_exposure_us')))
         self.readReconstructionExposureButton.clicked.connect(lambda: self.guarded(lambda: self.read_exposure('reconstruction_exposure_us')))
-        self.settings.changed()
+        self.set_values(HolographyConfig.defaults())
         for name in ('grid_width','grid_height','grid_margin','grid_limit','sampling_um',
                      'slm1_width','slm1_height','slm1_pitch_um','slm2_width','slm2_height','slm2_pitch_um',
                      'target_width_um','target_height_um'):

@@ -570,7 +570,7 @@ class GuiTests(unittest.TestCase):
             self.assertEqual(config.slm1_grid_size, 640)
             self.assertEqual(config.slm1_sampling_um, 12)
             self.assertEqual(config.slm2_sampling_um, 4.5)
-            self.assertEqual(config.slm1_phase_resolution, 128)
+            self.assertEqual(config.slm1_phase_resolution, 432)
             self.assertEqual(config.slm2_phase_resolution, 64)
             dialog.controls['dmd_width'].setValue(320)
             self.assertIn('216×432', dialog.grid_summary.text())
@@ -580,7 +580,8 @@ class GuiTests(unittest.TestCase):
             self.assertEqual((config.slm1_grid_size, config.slm2_grid_size), (768, 2048))
             self.assertNotIn('待调整', dialog.grid_summary.text())
             dialog.defaults_button.click()
-            self.assertEqual(dialog.values(), CalibrationConfig())
+            self.assertEqual(dialog.values(), CalibrationConfig.defaults())
+            self.assertEqual(dialog.values().slm2_phase_resolution, 768)
             self.assertNotIn('待调整', dialog.grid_summary.text())
         finally:
             window.calibration.dialog.close()
