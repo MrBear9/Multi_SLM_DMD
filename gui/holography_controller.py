@@ -14,6 +14,7 @@ from PyQt5 import QtCore
 from ..holography.config import HolographyConfig
 from .calibration_controller import CalibrationController, CalibrationTask
 from .configuration import read_values
+from ..holography.direct_plan import phase_shape
 
 
 class HolographyCaptureTask(CalibrationTask):
@@ -120,7 +121,7 @@ class HolographyController(QtCore.QObject):
                 if len(size)!=2:
                     raise ValueError('请连接相机并重新读取第三页定位搜索 ROI。')
                 search_rect(config.geometry_search_roi,size[::-1],hardware)
-        if config.operation == 'lut' or (config.operation=='geometry' and config.geometry_method=='checkerboard'):
+        if config.operation in ('direct', 'lut') or (config.operation=='geometry' and config.geometry_method=='checkerboard'):
             config.validate()
         else:
             config.fit_grid().validate()
@@ -130,7 +131,7 @@ class HolographyController(QtCore.QObject):
         worker = Path(ui.workerPath.text().strip())
         if not python.is_file() or not worker.is_file():
             raise ValueError('请选择外部开发环境的 Python 和 tools/holography/worker.py。')
-        if config.target and config.target_kind == 'file':
+        if config.target and (config.target_kind == 'file' or config.operation == 'direct'):
             config.target = str(Path(config.target).resolve())
         if config.model_path:
             config.model_path = str(Path(config.model_path).resolve())
@@ -491,7 +492,8 @@ class HolographyController(QtCore.QObject):
             # Portable result directory: resolve known relative outputs, not old absolute paths.
             path = self.result_path.parent/key/'phase.png'
             with Image.open(path) as image:
-                if image.mode!='L' or image.size!=config.shape(key)[::-1]:
+                shape = phase_shape(config) if config.operation == 'direct' else config.shape(key)
+                if image.mode!='L' or image.size!=shape[::-1]:
                     raise ValueError('导出的相位尺寸或位深不匹配。')
             paths[key] = str(path)
         return paths

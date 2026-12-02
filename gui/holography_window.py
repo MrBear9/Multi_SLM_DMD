@@ -12,6 +12,7 @@ from ..utils.paths import TOOLS_ROOT
 from .holography_settings import HolographySettings, CONTROLS, STORED_FIELDS
 
 ENVIRONMENT_FIELDS = ('pythonPath', 'workerPath', 'outputPath')
+OPERATIONS = ('generate', 'feedback', 'calibrate', 'direct')
 VIEW_FIELDS = ('targetDesignViewComboBox', 'cameraDesignViewComboBox',
                'showTargetRoiCheckBox', 'rectifyTargetCheckBox')
 
@@ -67,6 +68,24 @@ class HolographyWindow(QtWidgets.QDialog):
         from .holography_lut import HolographyLutPanel
         self.lut_panel = HolographyLutPanel(self)
         self.settings = HolographySettings(self)
+        self.directBrowse.clicked.connect(lambda: self.browse('target'))
+        self.target.textChanged.connect(self.directTargetPath.setText)
+        self.directTargetPath.textChanged.connect(self.target.setText)
+        self.operation.currentIndexChanged.connect(self.select_operation_page)
+        for name in ('direct_scan','direct_full_panel','direct_start_um','direct_stop_um',
+                     'direct_step_um','direct_padding','direct_supersampling','direct_kernel',
+                     'slm1_pitch_um','slm2_pitch_um','slm1_width','slm1_height','slm2_width','slm2_height','wavelength_nm'):
+            control = getattr(self,name)
+            if isinstance(control, QtWidgets.QCheckBox):
+                signal = control.toggled
+            elif isinstance(control, QtWidgets.QLineEdit):
+                signal = control.textChanged
+            elif isinstance(control, QtWidgets.QComboBox):
+                signal = control.currentIndexChanged
+            else:
+                signal = control.valueChanged
+            signal.connect(self.update_direct_summary)
+        self.direct_full_panel.toggled.connect(lambda _: self.settings.preview_timer.start(150))
         self.useGeometrySearchRoiButton.clicked.connect(lambda: self.guarded(self.use_geometry_search_roi))
         self.clearGeometrySearchRoiButton.clicked.connect(self.clear_geometry_search_roi)
         self.fitGeometryRangeButton.clicked.connect(lambda: self.guarded(self.settings.fit_geometry_range))
@@ -146,7 +165,7 @@ class HolographyWindow(QtWidgets.QDialog):
             elif isinstance(control, QtWidgets.QLineEdit):
                 value = control.text().strip()
             elif isinstance(control, QtWidgets.QComboBox):
-                value = (('slm1','slm2','dual') if field.name == 'mode' else ('generate','feedback','calibrate'))[control.currentIndex()]
+                value = (('slm1','slm2','dual') if field.name == 'mode' else OPERATIONS)[control.currentIndex()]
             else:
                 value = control.value()
             values[field.name] = value
@@ -164,7 +183,7 @@ class HolographyWindow(QtWidgets.QDialog):
             elif isinstance(control, QtWidgets.QLineEdit):
                 control.setText(value)
             elif isinstance(control, QtWidgets.QComboBox):
-                control.setCurrentIndex((('slm1','slm2','dual') if key == 'mode' else ('generate','feedback','calibrate')).index(value))
+                control.setCurrentIndex((('slm1','slm2','dual') if key == 'mode' else OPERATIONS).index(value))
             elif control is not None:
                 control.setValue(value)
         self.seed = config.seed
@@ -286,12 +305,45 @@ class HolographyWindow(QtWidgets.QDialog):
             self.log.appendPlainText('已载入：'+path)
             self.update_controls()
 
+    def select_operation_page(self, *_):
+        self.pixmaps.pop('simulation', None)
+        self.pixmaps.pop('target', None)
+        if self.operation.currentIndex() == OPERATIONS.index('direct'):
+            self.settingsTabs.setCurrentWidget(self.directPage)
+        self.settings.preview_timer.start(0)
+
+    def update_direct_summary(self, *_):
+        if self.operation.currentIndex() != OPERATIONS.index('direct') or self.settings.loading:
+            return
+        from ..holography.direct_plan import factors, phase_shape, sweep
+        for name in ('direct_start_um','direct_stop_um','direct_step_um'):
+            getattr(self,name).setEnabled(self.direct_scan.isChecked())
+        config = self.values()
+        try:
+            total, _ = sweep(config)
+            h,w = phase_shape(config)
+            pitch = getattr(config,config.mode+'_pitch_um')
+            factor = max(factors(config.direct_padding,'P')) * max(factors(config.direct_supersampling,'K'))
+            mib = h*w*factor**2*8/1024**2
+            self.directSummary.setText(f'{w}×{h} px · 硬件像元 {pitch:g} μm · {config.wavelength_nm:g} nm · 共 {total} 组\n'
+                                       f'最大 FFT {w*factor}×{h*factor}，单个复数数组 {mib:.1f} MiB，训练需要多个数组。')
+        except ValueError as exc:
+            self.directSummary.setText(str(exc))
+
     def update_controls(self, *_):
         running = self.controller.active
+        direct = self.operation.currentIndex() == OPERATIONS.index('direct')
+        self.settingsTabs.setTabVisible(self.settingsTabs.indexOf(self.directPage),direct)
+        for page in (self.targetDesignPage,self.cameraPage,self.geometryDesignPage,self.feedbackPage):
+            self.settingsTabs.setTabVisible(self.settingsTabs.indexOf(page),not direct)
+        self.descriptionLabel.setText('单 SLM · 绿通道 sRGB 转振幅，按相位尺寸居中裁剪目标。P、K 越大，所需显存越多。' if direct else self.source_note)
+        self.designPreviewNotice.setVisible(not direct)
+        if direct:
+            self.update_direct_summary()
         self.parameterContents.setEnabled(not running)
         for name in ('mode','operation','loadConfigButton','saveConfigButton','loadResultButton'):
             getattr(self, name).setEnabled(not running)
-        self.startButton.setEnabled(not running)
+        self.startButton.setEnabled(not running and (not direct or self.mode.currentIndex()!=2))
         self.stopButton.setEnabled(running)
         self.applyButton.setEnabled(not running and self.controller.result_path is not None)
         if running:
@@ -369,7 +421,7 @@ class HolographyWindow(QtWidgets.QDialog):
                 continue
             size=label.size()
             aspect=QtCore.Qt.KeepAspectRatio
-            if key not in ('input','raw'):
+            if key not in ('input','raw') and self.operation.currentIndex() != OPERATIONS.index('direct'):
                 ratio=self.target_width_um.value()/max(self.target_height_um.value(),.001)
                 width=min(size.width(),int(size.height()*ratio))
                 size=QtCore.QSize(max(1,width),max(1,int(width/ratio)))

@@ -30,6 +30,9 @@ def run(job, rpc=None):
     root = Path(job['output']).resolve()
     root.mkdir(parents=True, exist_ok=True)
     (root/'job.json').write_text(json.dumps(job, ensure_ascii=False, indent=2), encoding='utf-8')
+    if config.operation == 'direct':
+        from .direct_sgd import run_direct
+        return run_direct(config, root, emit)
     def request(payload):
         if rpc is not None:
             return rpc(payload)

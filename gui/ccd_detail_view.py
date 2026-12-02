@@ -11,6 +11,11 @@ def orientation_matrix(orientation):
         -1 if orientation.horizontal else 1, -1 if orientation.vertical else 1)
 
 
+def fitted_scale(viewport_size, extent):
+    return max(.0001, min((viewport_size.width() - 4) / extent.width(),
+                          (viewport_size.height() - 4) / extent.height()))
+
+
 class CcdDetailView(QtWidgets.QGraphicsView):
     viewChanged = QtCore.pyqtSignal()
     roiChanged = QtCore.pyqtSignal(object)
@@ -93,8 +98,7 @@ class CcdDetailView(QtWidgets.QGraphicsView):
         if self.image_size.isEmpty():
             return
         extent = orientation_matrix(self.orientation).mapRect(self.sceneRect())
-        self.zoom = max(.0001, min((self.viewport().width()-4)/extent.width(),
-                                  (self.viewport().height()-4)/extent.height())) * self.viewport().devicePixelRatioF()
+        self.zoom = fitted_scale(self.viewport().size(), extent) * self.viewport().devicePixelRatioF()
         self._apply_zoom()
         self.centerOn(self.sceneRect().center())
         self.viewChanged.emit()

@@ -7,6 +7,17 @@ import math
 class HolographyConfig:
     mode: str = 'slm1'
     operation: str = 'generate'
+    direct_scan: bool = False
+    direct_start_um: float = 4.5
+    direct_stop_um: float = 5.7
+    direct_step_um: float = 0.1
+    direct_padding: str = '1'
+    direct_supersampling: str = '1'
+    direct_kernel: str = 'legacy'
+    direct_steps: int = 500
+    direct_seed: int = 42
+    direct_full_panel: bool = True
+    direct_distance_mm: float = 200.
     target: str = ''
     target_kind: str = 'file'
     model_path: str = ''
@@ -248,6 +259,12 @@ class HolographyConfig:
     def validate(self):
         from .lut import validate_settings
         validate_settings(self)
+        if self.operation == 'direct':
+            from .direct_plan import sweep
+            sweep(self)
+            if not self.target:
+                raise ValueError('请选择 Direct-SGD 的目标图像。')
+            return self
         if self.operation == 'lut':
             return self
         self.resolve_target_size()

@@ -15,6 +15,7 @@ from ..holography.camera import rectify
 
 
 CONTROLS = {
+    'direct_kernel': ('direct_kernel', ('legacy','fftfreq','both')),
     'slm1_lut_source': ('slm1_lut_source', ('model','ideal','measured')),
     'slm2_lut_source': ('slm2_lut_source', ('model','ideal','measured')),
     'lut_split': ('lut_split', ('vertical','horizontal')),
@@ -452,6 +453,18 @@ class HolographySettings(QtCore.QObject):
         u = self.ui
         try:
             config = u.values().resolve_target_size()
+            if config.operation == 'direct':
+                from ..holography.direct_plan import phase_shape, target_amplitude
+                with Image.open(config.target) as image:
+                    u.inputImageSizeDisplay.setText(f'{image.width} × {image.height} px')
+                    image.thumbnail((1200,1200))
+                    u.pixmaps['input'] = self.pixmap(np.asarray(image.convert('L')))
+                if config.mode == 'dual':
+                    raise ValueError('Direct-SGD 需要单片 SLM')
+                amplitude = target_amplitude(config.target, phase_shape(config))
+                u.pixmaps['adapted'] = self.pixmap(amplitude*255)
+                u.refresh_previews()
+                return
             scale=min(1.,1200/max(config.output_width,config.output_height))
             preview_config=replace(config,output_width=max(1,round(config.output_width*scale)),
                                    output_height=max(1,round(config.output_height*scale)))
