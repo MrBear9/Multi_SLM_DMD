@@ -24,7 +24,12 @@ class HolographyWindow(QtWidgets.QDialog):
         self.contentLogSplitter.setStretchFactor(0, 1)
         self.contentLogSplitter.setStretchFactor(1, 0)
         self.contentLogSplitter.setCollapsible(0, False)
-        self.contentLogSplitter.setSizes([1100, 280])
+        self.log_width = 280
+        self.contentLogSplitter.setSizes([1100, self.log_width])
+        self.logSectionToggle.toggled.connect(self.set_log_expanded)
+        self.contentLogSplitter.splitterMoved.connect(self.sync_log_toggle)
+        self.parameter_height_with_preview = self.parameterScroll.maximumHeight()
+        self.previewSectionToggle.toggled.connect(self.set_preview_expanded)
         self.setWindowFlag(QtCore.Qt.WindowContextHelpButtonHint, True)
         self.help_dialog = None
         self.help_shortcut = QtWidgets.QShortcut(QtGui.QKeySequence('F1'), self)
@@ -406,7 +411,33 @@ class HolographyWindow(QtWidgets.QDialog):
                 if not math.isfinite(value):raise ValueError('误差记录包含非有限数值。')
                 getattr(self,name).setText(f'{label}：{value:.6f}')
 
+    def set_log_expanded(self, expanded):
+        left, right = self.contentLogSplitter.sizes()
+        if right:
+            self.log_width = right
+        width = self.log_width if expanded else 0
+        self.contentLogSplitter.setSizes([max(1, left + right - width), width])
+        self.sync_log_toggle()
+
+    def sync_log_toggle(self, *_):
+        width = self.contentLogSplitter.sizes()[1]
+        if width:
+            self.log_width = width
+        with QtCore.QSignalBlocker(self.logSectionToggle):
+            self.logSectionToggle.setChecked(bool(width))
+        self.logSectionToggle.setArrowType(QtCore.Qt.RightArrow if width else QtCore.Qt.LeftArrow)
+
+    def set_preview_expanded(self, expanded):
+        self.previewSectionToggle.setArrowType(QtCore.Qt.DownArrow if expanded else QtCore.Qt.RightArrow)
+        self.parameterScroll.setMaximumHeight(
+            self.parameter_height_with_preview if expanded else QtWidgets.QWIDGETSIZE_MAX)
+        self.previewSection.setVisible(expanded)
+        if expanded:
+            QtCore.QTimer.singleShot(0, self.refresh_previews)
+
     def refresh_previews(self, *_):
+        if self.previewSection.isHidden():
+            return
         target_key = ('target','input','adapted')[self.targetDesignViewComboBox.currentIndex()]
         if target_key=='target' and 'target' not in self.pixmaps:
             target_key='adapted'

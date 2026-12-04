@@ -92,11 +92,26 @@
     </layout>
    </item>
    <item>
-    <widget class="QLabel" name="descriptionLabel">
-     <property name="text">
-      <string>训练由外部 Python 环境执行；主程序统一管理硬件。请先完成光路几何对准。</string>
-     </property>
-    </widget>
+    <layout class="QHBoxLayout" name="descriptionLayout" stretch="1,0">
+     <item>
+      <widget class="QLabel" name="descriptionLabel">
+       <property name="text">
+        <string>训练由外部 Python 环境执行；主程序统一管理硬件。请先完成光路几何对准。</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QToolButton" name="logSectionToggle">
+       <property name="text"><string>Running Log</string></property>
+       <property name="toolTip"><string>展开或收起右侧运行日志</string></property>
+       <property name="checkable"><bool>true</bool></property>
+       <property name="checked"><bool>true</bool></property>
+       <property name="arrowType"><enum>Qt::RightArrow</enum></property>
+       <property name="toolButtonStyle"><enum>Qt::ToolButtonTextBesideIcon</enum></property>
+       <property name="autoRaise"><bool>true</bool></property>
+      </widget>
+     </item>
+    </layout>
    </item>
    <item>
     <widget class="QLabel" name="designPreviewNotice">
@@ -120,7 +135,7 @@
       <number>6</number>
      </property>
      <widget class="QWidget" name="holographyContent">
-      <layout class="QVBoxLayout" name="contentLayout" stretch="0,1,0">
+      <layout class="QVBoxLayout" name="contentLayout" stretch="0,0,1">
        <property name="leftMargin">
         <number>0</number>
        </property>
@@ -1426,13 +1441,13 @@
               <attribute name="title">
                <string>成像与采集</string>
               </attribute>
-              <layout class="QVBoxLayout" name="cameraPageLayout">
+              <layout class="QVBoxLayout" name="cameraPageLayout" stretch="0,0,1">
                <item>
                 <widget class="QGroupBox" name="imagingDesignGroup">
                  <property name="title">
                   <string>光路与相机</string>
                  </property>
-                 <layout class="QGridLayout" name="imagingDesignGroupLayout" columnstretch="0,1,0,1,0,1" rowstretch="0,0,0,0,0,1">
+                 <layout class="QGridLayout" name="imagingDesignGroupLayout" columnstretch="0,1,0,1">
                   <property name="horizontalSpacing">
                    <number>8</number>
                   </property>
@@ -1446,7 +1461,7 @@
                     </property>
                    </widget>
                   </item>
-                  <item row="0" column="1" colspan="2">
+                  <item row="0" column="1">
                    <widget class="QComboBox" name="cameraOpticalPathComboBox">
                     <property name="toolTip">
                      <string>参数将保存到当前任务；修改光路与成像参数后需重新核验几何映射。</string>
@@ -1468,14 +1483,14 @@
                     </item>
                    </widget>
                   </item>
-                  <item row="0" column="3">
+                  <item row="0" column="2">
                    <widget class="QLabel" name="cameraProfileComboBoxCaption">
                     <property name="text">
                      <string>相机配置</string>
                     </property>
                    </widget>
                   </item>
-                  <item row="0" column="4" colspan="2">
+                  <item row="0" column="3">
                    <widget class="QComboBox" name="cameraProfileComboBox">
                     <property name="toolTip">
                      <string>参数将保存到当前任务；修改光路与成像参数后需重新核验几何映射。</string>
@@ -1504,7 +1519,7 @@
                     </property>
                    </widget>
                   </item>
-                  <item row="1" column="1" colspan="2">
+                  <item row="1" column="1">
                    <widget class="QDoubleSpinBox" name="sensorPitchSpinBox">
                     <property name="decimals">
                      <number>3</number>
@@ -1526,7 +1541,7 @@
                     </property>
                    </widget>
                   </item>
-                  <item row="1" column="3" colspan="3">
+                  <item row="1" column="2" colspan="2">
                    <widget class="QLabel" name="sensorPitchNoteLabel">
                     <property name="text">
                      <string>方形像元 · X / Y 共用</string>
@@ -1601,7 +1616,7 @@
                     </property>
                    </widget>
                   </item>
-                  <item row="3" column="1" colspan="2">
+                  <item row="3" column="1">
                    <widget class="QDoubleSpinBox" name="relayMagnificationSpinBox">
                     <property name="decimals">
                      <number>4</number>
@@ -1623,14 +1638,14 @@
                     </property>
                    </widget>
                   </item>
-                  <item row="3" column="3">
+                  <item row="3" column="2">
                    <widget class="QLabel" name="magnificationSourceComboBoxCaption">
                     <property name="text">
                      <string>倍率来源</string>
                     </property>
                    </widget>
                   </item>
-                  <item row="3" column="4" colspan="2">
+                  <item row="3" column="3">
                    <widget class="QComboBox" name="magnificationSourceComboBox">
                     <property name="toolTip">
                      <string>参数将保存到当前任务；修改光路与成像参数后需重新核验几何映射。</string>
@@ -1647,7 +1662,7 @@
                     </item>
                    </widget>
                   </item>
-                  <item row="4" column="0" colspan="6">
+                  <item row="4" column="0" colspan="4">
                    <widget class="QLabel" name="imagingFormulaLabel">
                     <property name="text">
                      <string>理想成像初值：有效采样 = 像元间距 × Binning ÷ |M|；实际比较使用验证后的坐标映射。</string>
@@ -1662,7 +1677,7 @@
                </item>
                <item>
                 <widget class="QGroupBox" name="group1">
-                 <layout class="QGridLayout" name="grid1" columnstretch="0,1,0,1,0,1" rowstretch="0,0,0,0,0,0,1">
+                 <layout class="QGridLayout" name="grid1" columnstretch="0,1,0,1,0,1">
                   <property name="verticalSpacing">
                    <number>6</number>
                   </property>
@@ -3533,7 +3548,7 @@
                <item row="5" column="3" colspan="1"><widget class="QDoubleSpinBox" name="direct_stop_um"><property name="minimum"><double>0.001</double></property><property name="maximum"><double>1000</double></property><property name="value"><double>5.7</double></property><property name="decimals"><number>3</number></property></widget></item>
                <item row="5" column="4" colspan="1"><widget class="QLabel" name="direct_step_umLabel"><property name="text"><string>间距步长 / μm</string></property></widget></item>
                <item row="5" column="5" colspan="1"><widget class="QDoubleSpinBox" name="direct_step_um"><property name="minimum"><double>0.001</double></property><property name="maximum"><double>1000</double></property><property name="value"><double>0.1</double></property><property name="decimals"><number>3</number></property></widget></item>
-               <item row="3" column="4" colspan="2"><widget class="QLabel" name="directFactorHint"><property name="text"><string>可填 1～4，多值用逗号分隔</string></property></widget></item>
+               <item row="3" column="4" colspan="2"><widget class="QLabel" name="directFactorHint"><property name="text"><string>P 为正整数，K 为 1～4，多值用逗号分隔</string></property></widget></item>
                <item row="4" column="0" colspan="3"><widget class="QCheckBox" name="direct_scan"><property name="text"><string>扫描有效像素间距</string></property><property name="checked"><bool>false</bool></property></widget></item>
                <item row="6" column="0" colspan="6"><widget class="QLabel" name="directSummary"><property name="text"><string></string></property></widget></item>
               </layout>
@@ -3671,222 +3686,236 @@
          </property>
         </widget>
        </item>
-       <item>
-        <layout class="QHBoxLayout" name="previewsLayout">
-         <item>
-          <widget class="QGroupBox" name="targetPreviewGroup">
-           <property name="title">
-            <string>目标</string>
-           </property>
-           <layout class="QVBoxLayout" name="targetPreviewLayout" stretch="0,1">
-            <item>
-             <widget class="QComboBox" name="targetDesignViewComboBox">
-              <property name="toolTip">
-               <string>参数将保存到当前任务；修改光路与成像参数后需重新核验几何映射。</string>
-              </property>
-              <item>
-               <property name="text">
-                <string>训练目标（最近结果）</string>
-               </property>
-              </item>
-              <item>
-               <property name="text">
-                <string>输入原图</string>
-               </property>
-              </item>
-              <item>
-               <property name="text">
-                <string>适配后目标</string>
-               </property>
-              </item>
-              <property name="enabled">
-               <bool>false</bool>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QLabel" name="targetPreview">
-              <property name="minimumSize">
-               <size>
-                <width>180</width>
-                <height>180</height>
-               </size>
-              </property>
-              <property name="alignment">
-               <set>Qt::AlignCenter</set>
-              </property>
-              <property name="text">
-               <string>等待结果</string>
-              </property>
-              <property name="styleSheet">
-               <string>background:#101e30;color:#abc;</string>
-              </property>
-              <property name="sizePolicy">
-               <sizepolicy hsizetype="Ignored" vsizetype="Ignored">
-                <horstretch>0</horstretch>
-                <verstretch>0</verstretch>
-               </sizepolicy>
-              </property>
-             </widget>
-            </item>
-           </layout>
-          </widget>
-         </item>
-         <item>
-          <widget class="QGroupBox" name="simulationPreviewGroup">
-           <property name="title">
-            <string>模拟重建</string>
-           </property>
-           <layout class="QVBoxLayout" name="simulationPreviewLayout" stretch="0,1">
-            <item>
-             <widget class="QLabel" name="simulationScopeLabel">
-              <property name="text">
-               <string>目标平面 · 模拟强度</string>
-              </property>
-              <property name="maximumSize">
-               <size>
-                <width>16777215</width>
-                <height>32</height>
-               </size>
-              </property>
-              <property name="minimumSize">
-               <size>
-                <width>0</width>
-                <height>32</height>
-               </size>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QLabel" name="simulationPreview">
-              <property name="minimumSize">
-               <size>
-                <width>180</width>
-                <height>180</height>
-               </size>
-              </property>
-              <property name="alignment">
-               <set>Qt::AlignCenter</set>
-              </property>
-              <property name="text">
-               <string>等待结果</string>
-              </property>
-              <property name="styleSheet">
-               <string>background:#101e30;color:#abc;</string>
-              </property>
-              <property name="sizePolicy">
-               <sizepolicy hsizetype="Ignored" vsizetype="Ignored">
-                <horstretch>0</horstretch>
-                <verstretch>0</verstretch>
-               </sizepolicy>
-              </property>
-             </widget>
-            </item>
-           </layout>
-          </widget>
-         </item>
-         <item>
-          <widget class="QGroupBox" name="cameraPreviewGroup">
-           <property name="title">
-            <string>实拍重建</string>
-           </property>
-           <layout class="QVBoxLayout" name="cameraPreviewLayout" stretch="0,1">
-            <item>
-             <widget class="QComboBox" name="cameraDesignViewComboBox">
-              <property name="toolTip">
-               <string>参数将保存到当前任务；修改光路与成像参数后需重新核验几何映射。</string>
-              </property>
-              <item>
-               <property name="text">
-                <string>实拍重建（最近结果）</string>
-               </property>
-              </item>
-              <item>
-               <property name="text">
-                <string>原始相机 + 目标 ROI</string>
-               </property>
-              </item>
-              <item>
-               <property name="text">
-                <string>校正后的目标区域</string>
-               </property>
-              </item>
-              <property name="enabled">
-               <bool>false</bool>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QLabel" name="cameraPreview">
-              <property name="minimumSize">
-               <size>
-                <width>180</width>
-                <height>180</height>
-               </size>
-              </property>
-              <property name="alignment">
-               <set>Qt::AlignCenter</set>
-              </property>
-              <property name="text">
-               <string>等待结果</string>
-              </property>
-              <property name="styleSheet">
-               <string>background:#101e30;color:#abc;</string>
-              </property>
-              <property name="sizePolicy">
-               <sizepolicy hsizetype="Ignored" vsizetype="Ignored">
-                <horstretch>0</horstretch>
-                <verstretch>0</verstretch>
-               </sizepolicy>
-              </property>
-             </widget>
-            </item>
-           </layout>
-          </widget>
-         </item>
-        </layout>
+       <item alignment="Qt::AlignLeft">
+        <widget class="QToolButton" name="previewSectionToggle">
+         <property name="text"><string>重建预览与误差</string></property>
+         <property name="checkable"><bool>true</bool></property>
+         <property name="checked"><bool>true</bool></property>
+         <property name="arrowType"><enum>Qt::DownArrow</enum></property>
+         <property name="toolButtonStyle"><enum>Qt::ToolButtonTextBesideIcon</enum></property>
+         <property name="autoRaise"><bool>true</bool></property>
+        </widget>
        </item>
        <item>
-        <layout class="QHBoxLayout" name="metricsLayout">
-         <item>
-          <widget class="QLabel" name="cameraLossLabel">
-           <property name="text">
-            <string>实拍误差：—</string>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QLabel" name="bestLossLabel">
-           <property name="text">
-            <string>最佳实拍：—</string>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QLabel" name="modelLossLabel">
-           <property name="text">
-            <string>模型验证：—</string>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QLabel" name="simulationLossLabel">
-           <property name="text">
-            <string>模拟误差：—</string>
-           </property>
-          </widget>
-         </item>
-        </layout>
+        <widget class="QWidget" name="previewSection">
+         <layout class="QVBoxLayout" name="previewSectionLayout" stretch="1,0">
+          <property name="leftMargin"><number>0</number></property>
+          <property name="topMargin"><number>0</number></property>
+          <property name="rightMargin"><number>0</number></property>
+          <property name="bottomMargin"><number>0</number></property>
+          <item>
+           <layout class="QHBoxLayout" name="previewsLayout">
+            <item>
+             <widget class="QGroupBox" name="targetPreviewGroup">
+              <property name="title">
+               <string>目标</string>
+              </property>
+              <layout class="QVBoxLayout" name="targetPreviewLayout" stretch="0,1">
+               <item>
+                <widget class="QComboBox" name="targetDesignViewComboBox">
+                 <property name="toolTip">
+                  <string>参数将保存到当前任务；修改光路与成像参数后需重新核验几何映射。</string>
+                 </property>
+                 <item>
+                  <property name="text">
+                   <string>训练目标（最近结果）</string>
+                  </property>
+                 </item>
+                 <item>
+                  <property name="text">
+                   <string>输入原图</string>
+                  </property>
+                 </item>
+                 <item>
+                  <property name="text">
+                   <string>适配后目标</string>
+                  </property>
+                 </item>
+                 <property name="enabled">
+                  <bool>false</bool>
+                 </property>
+                </widget>
+               </item>
+               <item>
+                <widget class="QLabel" name="targetPreview">
+                 <property name="minimumSize">
+                  <size>
+                   <width>180</width>
+                   <height>180</height>
+                  </size>
+                 </property>
+                 <property name="alignment">
+                  <set>Qt::AlignCenter</set>
+                 </property>
+                 <property name="text">
+                  <string>等待结果</string>
+                 </property>
+                 <property name="styleSheet">
+                  <string>background:#101e30;color:#abc;</string>
+                 </property>
+                 <property name="sizePolicy">
+                  <sizepolicy hsizetype="Ignored" vsizetype="Ignored">
+                   <horstretch>0</horstretch>
+                   <verstretch>0</verstretch>
+                  </sizepolicy>
+                 </property>
+                </widget>
+               </item>
+              </layout>
+             </widget>
+            </item>
+            <item>
+             <widget class="QGroupBox" name="simulationPreviewGroup">
+              <property name="title">
+               <string>模拟重建</string>
+              </property>
+              <layout class="QVBoxLayout" name="simulationPreviewLayout" stretch="0,1">
+               <item>
+                <widget class="QLabel" name="simulationScopeLabel">
+                 <property name="text">
+                  <string>目标平面 · 模拟强度</string>
+                 </property>
+                 <property name="maximumSize">
+                  <size>
+                   <width>16777215</width>
+                   <height>32</height>
+                  </size>
+                 </property>
+                 <property name="minimumSize">
+                  <size>
+                   <width>0</width>
+                   <height>32</height>
+                  </size>
+                 </property>
+                </widget>
+               </item>
+               <item>
+                <widget class="QLabel" name="simulationPreview">
+                 <property name="minimumSize">
+                  <size>
+                   <width>180</width>
+                   <height>180</height>
+                  </size>
+                 </property>
+                 <property name="alignment">
+                  <set>Qt::AlignCenter</set>
+                 </property>
+                 <property name="text">
+                  <string>等待结果</string>
+                 </property>
+                 <property name="styleSheet">
+                  <string>background:#101e30;color:#abc;</string>
+                 </property>
+                 <property name="sizePolicy">
+                  <sizepolicy hsizetype="Ignored" vsizetype="Ignored">
+                   <horstretch>0</horstretch>
+                   <verstretch>0</verstretch>
+                  </sizepolicy>
+                 </property>
+                </widget>
+               </item>
+              </layout>
+             </widget>
+            </item>
+            <item>
+             <widget class="QGroupBox" name="cameraPreviewGroup">
+              <property name="title">
+               <string>实拍重建</string>
+              </property>
+              <layout class="QVBoxLayout" name="cameraPreviewLayout" stretch="0,1">
+               <item>
+                <widget class="QComboBox" name="cameraDesignViewComboBox">
+                 <property name="toolTip">
+                  <string>参数将保存到当前任务；修改光路与成像参数后需重新核验几何映射。</string>
+                 </property>
+                 <item>
+                  <property name="text">
+                   <string>实拍重建（最近结果）</string>
+                  </property>
+                 </item>
+                 <item>
+                  <property name="text">
+                   <string>原始相机 + 目标 ROI</string>
+                  </property>
+                 </item>
+                 <item>
+                  <property name="text">
+                   <string>校正后的目标区域</string>
+                  </property>
+                 </item>
+                 <property name="enabled">
+                  <bool>false</bool>
+                 </property>
+                </widget>
+               </item>
+               <item>
+                <widget class="QLabel" name="cameraPreview">
+                 <property name="minimumSize">
+                  <size>
+                   <width>180</width>
+                   <height>180</height>
+                  </size>
+                 </property>
+                 <property name="alignment">
+                  <set>Qt::AlignCenter</set>
+                 </property>
+                 <property name="text">
+                  <string>等待结果</string>
+                 </property>
+                 <property name="styleSheet">
+                  <string>background:#101e30;color:#abc;</string>
+                 </property>
+                 <property name="sizePolicy">
+                  <sizepolicy hsizetype="Ignored" vsizetype="Ignored">
+                   <horstretch>0</horstretch>
+                   <verstretch>0</verstretch>
+                  </sizepolicy>
+                 </property>
+                </widget>
+               </item>
+              </layout>
+             </widget>
+            </item>
+           </layout>
+          </item>
+          <item>
+           <layout class="QHBoxLayout" name="metricsLayout">
+            <item>
+             <widget class="QLabel" name="cameraLossLabel">
+              <property name="text">
+               <string>实拍误差：—</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="bestLossLabel">
+              <property name="text">
+               <string>最佳实拍：—</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="modelLossLabel">
+              <property name="text">
+               <string>模型验证：—</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="simulationLossLabel">
+              <property name="text">
+               <string>模拟误差：—</string>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </item>
+         </layout>
+        </widget>
        </item>
       </layout>
      </widget>
-     <widget class="QGroupBox" name="logGroup">
-      <property name="title">
-       <string>Running Log:</string>
-      </property>
-      <property name="styleSheet">
-       <string>QGroupBox#logGroup { padding: 6px 0px 0px 0px; }</string>
-      </property>
+     <widget class="QWidget" name="logGroup">
       <property name="toolTip">
        <string>拖动左侧分隔条调整日志宽度，向右拖到底可收起日志。</string>
       </property>

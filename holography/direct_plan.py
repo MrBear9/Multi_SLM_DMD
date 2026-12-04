@@ -2,6 +2,7 @@
 from decimal import Decimal
 from itertools import product
 import math
+import sys
 
 
 def factors(text, label):
@@ -9,9 +10,11 @@ def factors(text, label):
     values = []
     for token in tokens:
         token = token.strip()
-        if token not in ('1', '2', '3', '4') or int(token) in values:
-            raise ValueError(f'{label} 请填写 1～4 的整数，多值用逗号分隔且不能重复。')
-        values.append(int(token))
+        value = int(token) if token.isascii() and token.isdecimal() else 0
+        if value < 1 or (label == 'K' and value > 4) or value in values:
+            allowed = '1～4 的整数' if label == 'K' else '正整数'
+            raise ValueError(f'{label} 请填写{allowed}，多值用逗号分隔且不能重复。')
+        values.append(value)
     return values
 
 
@@ -42,6 +45,8 @@ def sweep(config):
     lo, hi, delta = (Decimal(str(v)) for v in (start, stop, step))
     count = int((hi-lo)//delta) + 1
     ps, ks = factors(config.direct_padding, 'P'), factors(config.direct_supersampling, 'K')
+    if h * w * (max(ps) * max(ks))**2 * 8 > sys.maxsize:
+        raise ValueError('FFT 复数数组超出可寻址范围，请减小 P、K 或有效区域。')
     if config.direct_kernel not in ('legacy', 'fftfreq', 'both'):
         raise ValueError('请选择有效的角谱传播方法。')
     kernels = ('legacy', 'fftfreq') if config.direct_kernel == 'both' else (config.direct_kernel,)

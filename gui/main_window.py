@@ -26,6 +26,7 @@ from .configuration import (editors, read_values, apply_values, read_configurati
                             camera_qimage, set_preview)
 from .dmd_backends import DMD_BACKENDS, selected_dmd, create_display
 from .device_task import DeviceTask
+from .configuration_sections import setup_configuration_sections
 from .camera_worker import CameraWorker, CaptureRequest
 from .calibration_controller import CalibrationController
 from .ccd_detail import CcdDetailController
@@ -45,6 +46,7 @@ class MainWindow(QtWidgets.QMainWindow):
                  camera_factory=CameraWorker):
         super().__init__()
         uic.loadUi(str(TOOLS_ROOT / 'ui' / 'MainWindow.ui'), self)
+        setup_configuration_sections(self)
         self._configuration_editors = editors(self)
         self.ccd_default_ranges = [(w.minimum(), w.maximum()) for w in
                                   (self.ccdExposureSpinBox, self.ccdGainSpinBox)]
