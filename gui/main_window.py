@@ -28,7 +28,6 @@ from .dmd_backends import DMD_BACKENDS, selected_dmd, create_display
 from .device_task import DeviceTask
 from .configuration_sections import setup_configuration_sections
 from .camera_worker import CameraWorker, CaptureRequest
-from .calibration_controller import CalibrationController
 from .ccd_detail import CcdDetailController
 from .toupcam_controls import ToupControls
 from .live_inputs import LiveInputs
@@ -74,7 +73,6 @@ class MainWindow(QtWidgets.QMainWindow):
         self.camera_preview_packet = None
         self.remembered_cameras = {}
         self.disconnected_camera_fields = {}
-        self.calibration = CalibrationController(self)
         self.holography = HolographyController(self)
         self.transforms = {key: ImageTransform() for key in (*DISPLAY_KEYS, 'ccd')}
         self.inputs = LiveInputs(self)
@@ -120,8 +118,6 @@ class MainWindow(QtWidgets.QMainWindow):
         self.connectDevicesButton.clicked.connect(partial(self.guard, self.toggle_connection))
         self.startAllButton.clicked.connect(partial(self.guard, self.start_all))
         self.stopAllButton.clicked.connect(self.stop_all)
-        self.autoCalibrateButton.clicked.connect(self.calibration.open)
-        self.calibrationSetupButton.clicked.connect(self.calibration.open)
         self.holographySetupButton.clicked.connect(self.holography.open)
         self.holographyPreviewButton.clicked.connect(self.holography.open)
         self.offset_timers = {}
@@ -172,13 +168,13 @@ class MainWindow(QtWidgets.QMainWindow):
 
     @property
     def automation_active(self):
-        return self.calibration.active or self.holography.hardware_active
+        return self.holography.hardware_active
 
     def guard(self, action, *_):
         try:
             return action()
         except Exception as exc:
-            self.stop_all()
+            self.stop_device_activity()
             self.statusBar().showMessage(str(exc))
             QtWidgets.QMessageBox.warning(self, '操作未完成', str(exc))
             return None
@@ -265,7 +261,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def setup_demo(self):
         self.demo_directory = tempfile.TemporaryDirectory(prefix='optical_gui_demo_')
         root = Path(self.demo_directory.name)
-        for key, size in [('dmd', 640), ('slm1', 432), ('slm2', 768)]:
+        for key, size in [('dmd', 640), ('slm1', 768), ('slm2', 432)]:
             folder = root / key
             folder.mkdir()
             y, x = np.indices((size, size))
@@ -309,7 +305,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def load_config(self, path):
         if self.connected or self.camera is not None or self.device_task is not None:
             raise ValueError('请先断开设备，再载入配置。')
-        self.stop_all()
+        self.stop_device_activity()
         apply_values(self, read_configuration(path))
         # An explicitly loaded configuration takes precedence over cached values.
         self.disconnected_camera_fields.clear()
@@ -354,10 +350,10 @@ class MainWindow(QtWidgets.QMainWindow):
         for p in paths:
             with Image.open(p) as image:
                 image.verify()
-                if key == 'slm2' and image.mode != 'L':
-                    raise ValueError('SLM2 仅支持 8 bit 单通道相位图。')
-                if key == 'slm1' and image.mode not in {'1', 'L', 'I', 'I;16'}:
-                    raise ValueError('SLM1 需要单通道相位图。')
+                if key == 'slm1' and image.mode != 'L':
+                    raise ValueError('SLM1 仅支持 8 bit 单通道相位图。')
+                if key == 'slm2' and image.mode not in {'1', 'L', 'I', 'I;16'}:
+                    raise ValueError('SLM2 需要单通道相位图。')
         self.paths[key] = paths
         self.indices[key] = 0
         spin = getattr(self, key + 'FrameSpinBox')
@@ -398,8 +394,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 if not self.demo and not input_path(values['f4321DllPathEdit']).is_file():
                     raise FileNotFoundError('F4321 DLL 不存在，请选择 F4321_HS.dll。')
         if not self.demo:
-            for key, field, suffix in [('slm1', 'slm1SdkPathEdit', 'SecondDll.dll'),
-                                       ('slm2', 'slm2SdkPathEdit', 'HDSLMFunc.dll'),
+            for key, field, suffix in [('slm2', 'slm2SdkPathEdit', 'SecondDll.dll'),
+                                       ('slm1', 'slm1SdkPathEdit', 'HDSLMFunc.dll'),
                                        ('ccd', 'toupcamDllPathEdit' if selected_camera(values) == 'toupcam' else 'ccdDllPathEdit', '')]:
                 if key in enabled:
                     sdk_path = input_path(values[field])
@@ -423,7 +419,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.demo:
             QtWidgets.QMessageBox.information(self, '演示设备', 'DMD、SLM1、SLM2：虚拟显示区域\nCCD：合成图像源\n未访问真实 SDK。')
             return
-        lines = ['编号说明：DMD / SLM1 使用 Windows monitor；SLM2 使用 SDK ID。两者按显示区域匹配，不能互换。']
+        lines = ['编号说明：DMD / SLM2 使用 Windows monitor；SLM1 使用 SDK ID。两者按显示区域匹配，不能互换。']
         monitors = []
         if self.f4321EnabledCheckBox.isChecked():
             lines.append(f'F4321：按配置网络地址查询 {self.f4321TargetIpEdit.text()}:{self.f4321TargetPortSpinBox.value()}；点击“连接设备”读取型号、面板尺寸并上传图像。')
@@ -435,7 +431,7 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception as exc:
             lines.append(f'显示器枚举失败：{exc}')
         for enabled, factory, field, method, description in [
-            (self.slm2EnabledCheckBox.isChecked(), magic.HDSLM8BitSDK, 'slm2SdkPathEdit', 'list_displays', 'SLM2'),
+            (self.slm1EnabledCheckBox.isChecked(), magic.HDSLM8BitSDK, 'slm1SdkPathEdit', 'list_displays', 'SLM1'),
             (self.ccdEnabledCheckBox.isChecked(), dvp.DvpApi, 'ccdDllPathEdit', 'list_devices', 'CCD'),
         ]:
             if not enabled:
@@ -444,7 +440,7 @@ class MainWindow(QtWidgets.QMainWindow):
             try:
                 api = factory(input_path(getattr(self, field).text()))
                 devices = getattr(api, method)()
-                lines.append(f'SLM2 SDK：{len(devices)} 个显示目标（含普通显示器）' if description == 'SLM2'
+                lines.append(f'SLM1 SDK：{len(devices)} 个显示目标（含普通显示器）' if description == 'SLM1'
                              else f'{description}：{len(devices)} 个设备')
                 for index, device in enumerate(devices):
                     if description == 'CCD':
@@ -479,12 +475,12 @@ class MainWindow(QtWidgets.QMainWindow):
     def connect_devices(self):
         if self.device_task is not None:
             raise ValueError('设备操作尚未完成。')
-        self.stop_all()
+        self.stop_device_activity()
         settings = self.validate()
         devices = {}
         try:
-            # Resolve the named SLM2 before selecting SLM1 from the remaining monitors.
-            for key in ('dmd', 'slm2', 'slm1'):
+            # Resolve the named SLM1 before selecting SLM2 from the remaining monitors.
+            for key in ('dmd', 'slm1', 'slm2'):
                 if self.device_enabled(key, settings):
                     paths = self.paths[key] if key == 'dmd' and settings['f4321EnabledCheckBox'] else []
                     if self.display_factory is create_display:
@@ -544,7 +540,7 @@ class MainWindow(QtWidgets.QMainWindow):
             getattr(self, key + 'StateLabel').setText('● 演示设备' if self.demo else '● 已连接')
             if device.geometry is not None:
                 display = device.display
-                identifier = f'SDK ID {display.index} / {display.name}' if key == 'slm2' else f'Windows monitor {display.index}'
+                identifier = f'SDK ID {display.index} / {display.name}' if key == 'slm1' else f'Windows monitor {display.index}'
                 getattr(self, key + 'StateLabel').setToolTip(
                     f'实际选择：{identifier}\n{display.width}×{display.height} @ ({display.left}, {display.top})')
             if key == 'dmd' and settings['f4321EnabledCheckBox']:
@@ -615,7 +611,6 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.camera.submit('parameters', desired['exposure'], desired['gain'], desired['auto'])
         self.ccdStateLabel.setText('● 演示图像源' if self.demo else '● 已连接')
         self.update_actions()
-        self.calibration.camera_ready()
 
     def camera_field_values(self):
         return dict(exposure=self.ccdExposureSpinBox.value(), gain=self.ccdGainSpinBox.value(),
@@ -668,21 +663,19 @@ class MainWindow(QtWidgets.QMainWindow):
             self.holography.disconnect_after = True
             self.holography.cancel()
             return
-        if self.calibration.active:
-            self.calibration.disconnect_after = True
-            self.calibration.cancel()
-            if self.calibration.task is not None:
-                return
         if self.device_task is not None:
             self.device_task.requestInterruption()
             return
         if self.disconnecting:
             return
+        self.holography.pending_alignment = None
+        if self.holography.dialog is not None:
+            self.holography.dialog.update_controls()
         self.remember_camera()
         for key in self.devices:
             self.inputs.remember_frame(key)
         self.disconnecting = True
-        self.stop_all()
+        self.stop_device_activity()
         devices, self.devices = self.devices, {}
         for key, device in devices.items():
             try:
@@ -739,7 +732,7 @@ class MainWindow(QtWidgets.QMainWindow):
         values = read_values(self) if values is None else values
         path = self.paths[key][index] if path is None else path
         transform = ImageTransform.from_settings(values, key)
-        background = values['slm2BackgroundSpinBox'] if key == 'slm2' else 0
+        background = values['slm1BackgroundSpinBox'] if key == 'slm1' else 0
         opened = prepare_image(path, DmdImageOptions.from_settings(values)) if key == 'dmd' else Image.open(path)
         with opened as original:
             with transform.apply_pil(original, fill=background) as transformed:
@@ -752,9 +745,9 @@ class MainWindow(QtWidgets.QMainWindow):
         offset_y = values.get(key + 'OffsetYSpinBox', 0)
         source_size = (source.width(), source.height())
         if key == 'slm1':
-            origin = image_files.canvas_origin(source_size, display, offset_x, offset_y)
-        elif key == 'slm2':
             origin = magic_images.canvas_origin(source_size, display, offset_x, offset_y)
+        elif key == 'slm2':
+            origin = image_files.canvas_origin(source_size, display, offset_x, offset_y)
         else:
             if source.width() > display.width or source.height() > display.height:
                 raise ValueError('DMD 输入超过面板尺寸，不能原尺寸显示。')
@@ -853,8 +846,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 index = 0
             else:
                 self.pause(key)
-                if key == 'slm1' and not self.slm1HoldLastFrameCheckBox.isChecked() and 'slm1' in self.devices:
-                    self.devices['slm1'].blank()
+                if key == 'slm2' and not self.slm2HoldLastFrameCheckBox.isChecked() and 'slm2' in self.devices:
+                    self.devices[key].blank()
                 return
         self.show_frame(key, index, capture=True)
 
@@ -905,9 +898,14 @@ class MainWindow(QtWidgets.QMainWindow):
             started.update(self.group_for(key))
 
     def stop_all(self, *_):
+        if self.holography.active and not self.holography.hardware_active:
+            self.holography.cancel()
+        self.stop_device_activity()
+
+    def stop_device_activity(self):
         self.cancel_slm_capture()
-        self.calibration.cancel()
-        self.holography.cancel()
+        if self.holography.hardware_active:
+            self.holography.cancel()
         for timer in self.timers.values():
             timer.stop()
         if self.device_task is not None:
@@ -946,7 +944,7 @@ class MainWindow(QtWidgets.QMainWindow):
             raise ValueError('请先连接 F4321 DMD。')
         if self.device_task is not None:
             raise ValueError('正在上传，请等待完成。')
-        self.stop_all()
+        self.stop_device_activity()
         values = read_values(self)
         previous = self.transforms['dmd']
         index = self.indices['dmd']
@@ -1021,10 +1019,9 @@ class MainWindow(QtWidgets.QMainWindow):
                 for path in self.paths[key]:
                     with Image.open(path) as source:
                         size = transform.output_size(source.size)
-                    if key == 'slm1':
-                        image_files.canvas_origin(size, display, values['slm1OffsetXSpinBox'], values['slm1OffsetYSpinBox'])
-                    elif key == 'slm2':
-                        magic_images.canvas_origin(size, display, values['slm2OffsetXSpinBox'], values['slm2OffsetYSpinBox'])
+                    if key in ('slm1', 'slm2'):
+                        driver = magic_images if key == 'slm1' else image_files
+                        driver.canvas_origin(size, display, values[key+'OffsetXSpinBox'], values[key+'OffsetYSpinBox'])
                     elif not (self.f4321EnabledCheckBox.isChecked() and key not in self.devices) and (size[0] > display.width or size[1] > display.height):
                         raise ValueError(f'{path.name} 旋转后为 {size[0]}×{size[1]}，超过面板 {display.width}×{display.height}。')
                 prepared = self.prepare_frame(key, self.indices[key], values)
@@ -1344,7 +1341,6 @@ class MainWindow(QtWidgets.QMainWindow):
                 getattr(self, key + suffix).setEnabled(self.transform_editable(key))
         calibrating = self.automation_active
         self.saveConfigurationButton.setEnabled(not calibrating)
-        self.autoCalibrateButton.setText('标定进度…' if calibrating else '自动标定 / 光路对准')
         self.previewScrollContents.setEnabled(not calibrating)
         if calibrating:
             self.connectDevicesButton.setEnabled(self.connected or self.camera is not None)
@@ -1374,13 +1370,6 @@ class MainWindow(QtWidgets.QMainWindow):
             self.statusBar().showMessage('正在完成冻结帧保存，完成后关闭。')
             event.ignore()
             return
-        if self.calibration.active:
-            self.closing = True
-            self.calibration.disconnect_after = True
-            self.calibration.cancel()
-            if self.calibration.task is not None:
-                event.ignore()
-                return
         if self.device_task is not None:
             self.closing = True
             self.device_task.requestInterruption()
@@ -1402,4 +1391,6 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.demo_directory is not None:
             self.demo_directory.cleanup()
             self.demo_directory = None
+        if self.holography.dialog is not None:
+            self.holography.dialog.close()
         event.accept()

@@ -28,7 +28,8 @@ class CcdGeometryOverlay(QtCore.QObject):
         self.config = None
         self.cache_key = None
         self.frame_key = None
-        self.target = self.fov = None
+        self.target = self.fov = self.score = None
+        self.pending_registration = False
         w.ccdDetailCalibrationTargetCheckBox.toggled.connect(self.render)
         w.ccdDetailCalibrationFovCheckBox.toggled.connect(self.render)
         w.ccdDetailCalibrationTargetButton.clicked.connect(lambda: detail.run_action(lambda: self.focus(False)))
@@ -44,7 +45,11 @@ class CcdGeometryOverlay(QtCore.QObject):
     def sync(self, settings):
         if settings.loading:
             return
-        self.config = copy.deepcopy(settings.ui.values().resolve_target_size()) if settings.profile else None
+        pending = getattr(settings,'pending',None) or {}
+        self.pending_registration = pending.get('kind')=='target_registration' and pending!=settings.profile
+        profile = pending if self.pending_registration else settings.profile
+        self.config = (replace(copy.deepcopy(settings.ui.values().resolve_target_size()),geometry_profile=profile)
+                       if profile else None)
         self.cache_key = None
         self.refresh()
 
@@ -62,7 +67,7 @@ class CcdGeometryOverlay(QtCore.QObject):
         if self.config is None or d.displayed is None:
             self.cache_key = None
             self.frame_key = None
-            self.target = self.fov = None
+            self.target = self.fov = self.score = None
             self.status('未应用全息标定' if self.config is None else '已应用标定 · 等待相机画面')
             self.render()
             return
@@ -74,7 +79,7 @@ class CcdGeometryOverlay(QtCore.QObject):
         if key == self.cache_key:
             return
         self.cache_key = key
-        self.target = self.fov = None
+        self.target = self.fov = self.score = None
         try:
             profile = dict(c.geometry_profile)
             profile['hardware'] = geometric_identity(profile.get('hardware'))
@@ -90,6 +95,12 @@ class CcdGeometryOverlay(QtCore.QObject):
                 raise ValueError('当前帧与相机采集几何不一致。')
             self.target = info['quad']
             note = '红实线：目标 ROI；橙虚线：外围视野'
+            if profile.get('kind')=='target_registration':
+                note = '待确认的目标图配准' if self.pending_registration else '已应用目标图配准'
+                if profile['score_border_px']:
+                    from ..holography.target_registration import score_quad
+                    self.score = score_quad(profile['matrix'],c,profile['reference_shape'],profile['score_border_px'])
+                    note += ' · 绿虚线为评分框'
             if profile.get('target_plane_assumption'):
                 note += '\n棋盘格映射：沿用目标平面 1:1 假设'
             try:
@@ -124,6 +135,8 @@ class CcdGeometryOverlay(QtCore.QObject):
             button.setEnabled(points is not None)
             if points is not None and check.isChecked():
                 polygons.append((points,color,style,label))
+        if self.score is not None and w.ccdDetailCalibrationTargetCheckBox.isChecked():
+            polygons.append((self.score,'#00cc88',QtCore.Qt.DashLine,'评分区域'))
         if polygons != self.detail.view.calibration_polygons:
             self.detail.view.set_calibration_polygons(polygons)
 

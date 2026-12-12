@@ -10,8 +10,15 @@ import sys
 import traceback
 
 if __package__ in (None, ''):
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-    __package__ = 'tools.holography'
+    # A copied worker folder can run without the GUI's tools package.
+    import importlib.util
+    folder = Path(__file__).resolve().parent
+    __package__ = '_qing_holography'
+    spec = importlib.util.spec_from_file_location(__package__,folder/'__init__.py',
+                                                  submodule_search_locations=[str(folder)])
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[__package__] = module
+    spec.loader.exec_module(module)
 
 from .config import HolographyConfig
 
@@ -43,9 +50,15 @@ def run(job, rpc=None):
             raise InterruptedError('硬件会话已关闭。')
         return json.loads(line)
 
+    if config.operation == 'alignment':
+        from .alignment import run_alignment
+        return run_alignment(job,config,request,emit)
     if config.operation == 'lut':
         from .lut_worker import run_lut
         return run_lut(job,config,request,emit)
+    if config.operation == 'registration':
+        from .target_registration import run_registration
+        return run_registration(config,root,job.get('hardware'),request,emit)
     if config.geometry_profile and config.live:
         from .geometry import validate_profile
         validate_profile(config.geometry_profile, config, hardware=job.get('hardware'))
@@ -62,6 +75,8 @@ def run(job, rpc=None):
     emit('log', message=f'独立训练进程：{device}；模式 {config.mode}；'
          f'ASM {config.grid_width}×{config.grid_height}，FFT {2*config.grid_width}×{2*config.grid_height}')
     report = config.grid_report()
+    if config.uses_layer_grids:
+        emit('log', message='分层 ASM（按物理位置传递复光场）：' + config.describe_grids(report))
     emit('log', message=f'计算视野预留倍率 {config.grid_margin:g}；网格单轴上限 {config.grid_limit}；'
          f"单个 FFT 复数数组约 {report['fft_array_mib']:.0f} MiB，训练总占用更高。")
     model = OpticalModel(config).to(device)
@@ -103,6 +118,24 @@ def run(job, rpc=None):
         emit('preview', path=str(folder/'observed.png'), kind='camera')
         return torch.from_numpy(observed)[None,None].to(device)
 
+    seed_gray = None
+    scoring = (slice(None),slice(None))
+    if config.operation == 'feedback' and config.seed_result:
+        import cv2
+        import hashlib
+        from .target_registration import seed_data, score_slices
+        seed_gray, intensity, reference = seed_data(config)
+        profile = config.geometry_profile
+        border = config.score_border_px
+        if profile.get('kind') == 'target_registration':
+            if hashlib.sha256(reference.tobytes()).hexdigest() != profile.get('reference_sha256'):
+                raise ValueError('目标图与已应用的纹理配准不符，请重新定位。')
+            border = profile['score_border_px']
+        scoring = score_slices(reference.shape,border,(config.output_height,config.output_width))
+        adapted = cv2.resize(intensity,(config.output_width,config.output_height),interpolation=cv2.INTER_AREA)
+        emit('log',message=f'从原生 8 位相位起步，使用 Direct-SGD 绿通道线性强度目标。评分四边各去掉 {border} 个参考像素。')
+    elif config.operation == 'feedback' and config.geometry_profile.get('kind') == 'target_registration':
+        raise ValueError('使用目标图配准回环时请选取对应的 Direct-SGD 起始结果。')
     trainer = ModelTrainer(model,config,root,job,capture,emit)
     if config.operation == 'calibrate':
         trainer.collect()
@@ -123,14 +156,22 @@ def run(job, rpc=None):
 
     for p in model.parameters():
         p.requires_grad_(False)
-    target = torch.from_numpy(prepare_target(config)).float()[None,None].to(device)
+    target = torch.from_numpy(adapted if seed_gray is not None else prepare_target(config)).float()[None,None].to(device)
     if target.max() <= 0:
         raise ValueError('目标图不能全黑。')
     save_preview(root/'target.png', target.cpu().numpy())
     emit('preview', path=str(root/'target.png'), kind='target')
     from .initialization import initialize_controls
-    emit('log', message=f'初始化：{config.initialization}；随机相位范围 ±{config.init_range_rad:g} rad')
-    initialized, initialization_info = initialize_controls(model, target, emit)
+    if seed_gray is None:
+        emit('log', message=f'初始化：{config.initialization}；随机相位范围 ±{config.init_range_rad:g} rad')
+        initialized, initialization_info = initialize_controls(model, target, emit)
+    else:
+        gray = torch.from_numpy(seed_gray).to(device=device,dtype=torch.float32)[None,None]/255
+        initialized = {config.mode:gray}
+        with torch.no_grad():
+            initial_loss = float(loss_fn(model(initialized)[...,scoring[0],scoring[1]],target[...,scoring[0],scoring[1]]))
+        initialization_info = dict(method='direct_result',source=config.seed_result,initial_loss=initial_loss,
+                                   selected_loss=initial_loss,iterations=0)
     controls = {k: torch.nn.Parameter(value) for k, value in initialized.items()}
     emit('log', message=f"初始化模拟误差 {initialization_info['initial_loss']:.5f} → "
          f"{initialization_info['selected_loss']:.5f}；开始 Adam 优化。")
@@ -141,7 +182,7 @@ def run(job, rpc=None):
     feedback_info = None
     if config.operation == 'feedback':
         from .feedback import optimize
-        final,feedback_info = optimize(model,controls,target,config,root,capture,emit,trainer)
+        final,feedback_info = optimize(model,controls,target,config,root,capture,emit,trainer,scoring=scoring)
         history = feedback_info['loss_history']
         final_score = feedback_info['verified_camera_loss']
     else:

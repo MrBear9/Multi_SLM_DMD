@@ -14,7 +14,7 @@ from ..utils.camera_settings import selected_camera
 
 DYNAMIC_CAMERA_FIELDS = {'toupcamDeviceComboBox', 'toupcamResolutionComboBox'}
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 EDITORS = (QtWidgets.QLineEdit, QtWidgets.QSpinBox, QtWidgets.QDoubleSpinBox,
            QtWidgets.QComboBox, QtWidgets.QCheckBox)
 
@@ -143,9 +143,17 @@ def write_configuration(path: Path, values: dict):
 
 def read_configuration(path: Path):
     document = json.loads(path.read_text(encoding='utf-8'))
-    if not isinstance(document, dict) or document.get('version') != SCHEMA_VERSION:
+    if not isinstance(document, dict) or document.get('version') not in (1, SCHEMA_VERSION):
         raise ValueError('不支持的配置版本。')
-    return document.get('values')
+    values = document.get('values')
+    if document['version'] == 1 and isinstance(values, dict):
+        # Version 1 numbered the same devices in reverse optical order.
+        prefixes = {'slm1': 'slm2', 'slm2': 'slm1'}
+        values = {prefixes.get(key[:4], key[:4]) + key[4:]: value for key, value in values.items()}
+        source = values.get('slmCaptureSourceComboBox')
+        if source in ('SLM1 同步采集', 'SLM2 同步采集'):
+            values['slmCaptureSourceComboBox'] = prefixes[source[:4].lower()].upper() + source[4:]
+    return values
 
 
 def input_path(value: str) -> Path:

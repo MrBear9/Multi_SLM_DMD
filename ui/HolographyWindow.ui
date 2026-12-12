@@ -15,7 +15,7 @@
   </property>
   <layout class="QVBoxLayout" name="mainLayout" stretch="0,0,0,1,0,0">
    <item>
-    <layout class="QHBoxLayout" name="modeLayout">
+    <layout class="QHBoxLayout" name="modeLayout" stretch="0,0,0,0,0,1,0,0">
      <item>
       <widget class="QLabel" name="modeLabel">
        <property name="text">
@@ -43,6 +43,13 @@
       </widget>
      </item>
      <item>
+      <spacer name="modeOperationGap">
+       <property name="orientation"><enum>Qt::Horizontal</enum></property>
+       <property name="sizeType"><enum>QSizePolicy::Fixed</enum></property>
+       <property name="sizeHint" stdset="0"><size><width>12</width><height>0</height></size></property>
+      </spacer>
+     </item>
+     <item>
       <widget class="QLabel" name="operationLabel">
        <property name="text">
         <string>操作</string>
@@ -67,7 +74,14 @@
         </property>
        </item>
        <item><property name="text"><string>Direct-SGD（单 SLM 离线）</string></property></item>
+       <item><property name="text"><string>完整光路对准（DMD + 双 SLM）</string></property></item>
       </widget>
+     </item>
+     <item>
+      <spacer name="operationButtonGap">
+       <property name="orientation"><enum>Qt::Horizontal</enum></property>
+       <property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property>
+      </spacer>
      </item>
      <item>
       <widget class="QPushButton" name="loadConfigButton">
@@ -620,17 +634,13 @@
               </attribute>
               <layout class="QVBoxLayout" name="opticsPageLayout">
                <item>
-                <widget class="QGroupBox" name="group0">
+                <widget class="QGroupBox" name="propagationPathGroup">
                  <property name="title">
-                  <string>光路与计算</string>
+                  <string>波长与传播距离</string>
                  </property>
-                 <layout class="QGridLayout" name="grid0" columnstretch="0,1,0,1,0,1" rowstretch="0,0,0,0,0,0,0,0,0,0,0,0,0,1">
-                  <property name="verticalSpacing">
-                   <number>6</number>
-                  </property>
-                  <property name="horizontalSpacing">
-                   <number>8</number>
-                  </property>
+                 <layout class="QGridLayout" name="propagationPathGrid" columnstretch="0,1,0,1">
+                  <property name="verticalSpacing"><number>4</number></property>
+                  <property name="horizontalSpacing"><number>8</number></property>
                   <item row="0" column="0">
                    <widget class="QLabel" name="wavelength_nmLabel">
                     <property name="text">
@@ -638,7 +648,7 @@
                     </property>
                    </widget>
                   </item>
-                  <item row="0" column="1" colspan="2">
+                  <item row="0" column="1">
                    <widget class="QDoubleSpinBox" name="wavelength_nm">
                     <property name="decimals">
                      <number>3</number>
@@ -657,151 +667,14 @@
                     </property>
                    </widget>
                   </item>
-                  <item row="0" column="3" colspan="3">
-                   <widget class="QPushButton" name="matchControlsButton">
-                    <property name="text">
-                     <string>控制点匹配有效区</string>
-                    </property>
-                    <property name="autoDefault">
-                     <bool>false</bool>
-                    </property>
-                    <property name="toolTip">
-                     <string>把当前所选 SLM 的控制点宽高设置为其有效宽高，实现逐像素优化。只修改参数，不向硬件发送图像。更改有效区后可再次点击；手动降低控制点不会被自动覆盖。</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="1" column="0">
-                   <widget class="QLabel" name="slm1_widthLabel">
-                    <property name="text">
-                     <string>SLM1 有效宽度 / px</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="1" column="1">
-                   <widget class="QSpinBox" name="slm1_width">
-                    <property name="minimum">
-                     <number>8</number>
-                    </property>
-                    <property name="maximum">
-                     <number>1920</number>
-                    </property>
-                    <property name="value">
-                     <number>432</number>
-                    </property>
-                    <property name="keyboardTracking">
-                     <bool>false</bool>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="1" column="2">
-                   <widget class="QLabel" name="slm1_heightLabel">
-                    <property name="text">
-                     <string>SLM1 有效高度 / px</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="1" column="3">
-                   <widget class="QSpinBox" name="slm1_height">
-                    <property name="minimum">
-                     <number>8</number>
-                    </property>
-                    <property name="maximum">
-                     <number>1080</number>
-                    </property>
-                    <property name="value">
-                     <number>432</number>
-                    </property>
-                    <property name="keyboardTracking">
-                     <bool>false</bool>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="1" column="4">
-                   <widget class="QLabel" name="slm1_pitch_umLabel">
-                    <property name="text">
-                     <string>SLM1 像素间距 / μm</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="1" column="5">
-                   <widget class="QDoubleSpinBox" name="slm1_pitch_um">
-                    <property name="decimals">
-                     <number>3</number>
-                    </property>
-                    <property name="minimum">
-                     <double>0.1</double>
-                    </property>
-                    <property name="maximum">
-                     <double>100</double>
-                    </property>
-                    <property name="value">
-                     <double>8</double>
-                    </property>
-                    <property name="keyboardTracking">
-                     <bool>false</bool>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="2" column="0">
-                   <widget class="QLabel" name="slm1_controls_widthLabel">
-                    <property name="text">
-                     <string>SLM1 控制点宽 / px</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="2" column="1">
-                   <widget class="QSpinBox" name="slm1_controls_width">
-                    <property name="minimum">
-                     <number>8</number>
-                    </property>
-                    <property name="maximum">
-                     <number>1920</number>
-                    </property>
-                    <property name="value">
-                     <number>432</number>
-                    </property>
-                    <property name="keyboardTracking">
-                     <bool>false</bool>
-                    </property>
-                    <property name="toolTip">
-                     <string>优化器直接调整的控制点数。宽高与有效区相同时逐像素优化；较小矩形控制点插值到有效区。建议保持有效区宽高比，例如 1920×1080 可用 960×540。此参数用于全息生成与相机回环。</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="2" column="2">
-                   <widget class="QLabel" name="slm1_controls_heightLabel">
-                    <property name="text">
-                     <string>SLM1 控制点高 / px</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="2" column="3">
-                   <widget class="QSpinBox" name="slm1_controls_height">
-                    <property name="minimum">
-                     <number>8</number>
-                    </property>
-                    <property name="maximum">
-                     <number>1920</number>
-                    </property>
-                    <property name="value">
-                     <number>432</number>
-                    </property>
-                    <property name="keyboardTracking">
-                     <bool>false</bool>
-                    </property>
-                    <property name="toolTip">
-                     <string>优化器直接调整的控制点数。宽高与有效区相同时逐像素优化；较小矩形控制点插值到有效区。建议保持有效区宽高比，例如 1920×1080 可用 960×540。此参数用于全息生成与相机回环。</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="2" column="4">
+                  <item row="0" column="2">
                    <widget class="QLabel" name="slm1_distance_mmLabel">
                     <property name="text">
                      <string>单层 SLM1 → 目标平面 / mm</string>
                     </property>
                    </widget>
                   </item>
-                  <item row="2" column="5">
+                  <item row="0" column="3">
                    <widget class="QDoubleSpinBox" name="slm1_distance_mm">
                     <property name="decimals">
                      <number>3</number>
@@ -820,138 +693,14 @@
                     </property>
                    </widget>
                   </item>
-                  <item row="3" column="0">
-                   <widget class="QLabel" name="slm2_widthLabel">
-                    <property name="text">
-                     <string>SLM2 有效宽度 / px</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="3" column="1">
-                   <widget class="QSpinBox" name="slm2_width">
-                    <property name="minimum">
-                     <number>8</number>
-                    </property>
-                    <property name="maximum">
-                     <number>1920</number>
-                    </property>
-                    <property name="value">
-                     <number>768</number>
-                    </property>
-                    <property name="keyboardTracking">
-                     <bool>false</bool>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="3" column="2">
-                   <widget class="QLabel" name="slm2_heightLabel">
-                    <property name="text">
-                     <string>SLM2 有效高度 / px</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="3" column="3">
-                   <widget class="QSpinBox" name="slm2_height">
-                    <property name="minimum">
-                     <number>8</number>
-                    </property>
-                    <property name="maximum">
-                     <number>1080</number>
-                    </property>
-                    <property name="value">
-                     <number>768</number>
-                    </property>
-                    <property name="keyboardTracking">
-                     <bool>false</bool>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="3" column="4">
-                   <widget class="QLabel" name="slm2_pitch_umLabel">
-                    <property name="text">
-                     <string>SLM2 像素间距 / μm</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="3" column="5">
-                   <widget class="QDoubleSpinBox" name="slm2_pitch_um">
-                    <property name="decimals">
-                     <number>3</number>
-                    </property>
-                    <property name="minimum">
-                     <double>0.1</double>
-                    </property>
-                    <property name="maximum">
-                     <double>100</double>
-                    </property>
-                    <property name="value">
-                     <double>4.5</double>
-                    </property>
-                    <property name="keyboardTracking">
-                     <bool>false</bool>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="4" column="0">
-                   <widget class="QLabel" name="slm2_controls_widthLabel">
-                    <property name="text">
-                     <string>SLM2 控制点宽 / px</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="4" column="1">
-                   <widget class="QSpinBox" name="slm2_controls_width">
-                    <property name="minimum">
-                     <number>8</number>
-                    </property>
-                    <property name="maximum">
-                     <number>1920</number>
-                    </property>
-                    <property name="value">
-                     <number>768</number>
-                    </property>
-                    <property name="keyboardTracking">
-                     <bool>false</bool>
-                    </property>
-                    <property name="toolTip">
-                     <string>优化器直接调整的控制点数。宽高与有效区相同时逐像素优化；较小矩形控制点插值到有效区。建议保持有效区宽高比，例如 1920×1080 可用 960×540。此参数用于全息生成与相机回环。</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="4" column="2">
-                   <widget class="QLabel" name="slm2_controls_heightLabel">
-                    <property name="text">
-                     <string>SLM2 控制点高 / px</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="4" column="3">
-                   <widget class="QSpinBox" name="slm2_controls_height">
-                    <property name="minimum">
-                     <number>8</number>
-                    </property>
-                    <property name="maximum">
-                     <number>1920</number>
-                    </property>
-                    <property name="value">
-                     <number>768</number>
-                    </property>
-                    <property name="keyboardTracking">
-                     <bool>false</bool>
-                    </property>
-                    <property name="toolTip">
-                     <string>优化器直接调整的控制点数。宽高与有效区相同时逐像素优化；较小矩形控制点插值到有效区。建议保持有效区宽高比，例如 1920×1080 可用 960×540。此参数用于全息生成与相机回环。</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="4" column="4">
+                  <item row="1" column="2">
                    <widget class="QLabel" name="slm2_distance_mmLabel">
                     <property name="text">
                      <string>SLM2 → 目标平面 / mm</string>
                     </property>
                    </widget>
                   </item>
-                  <item row="4" column="5">
+                  <item row="1" column="3">
                    <widget class="QDoubleSpinBox" name="slm2_distance_mm">
                     <property name="decimals">
                      <number>3</number>
@@ -970,86 +719,14 @@
                     </property>
                    </widget>
                   </item>
-                  <item row="5" column="0">
-                   <widget class="QLabel" name="grid_widthLabel">
-                    <property name="text">
-                     <string>ASM 网格宽度 / px</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="5" column="1">
-                   <widget class="QSpinBox" name="grid_width">
-                    <property name="minimum">
-                     <number>32</number>
-                    </property>
-                    <property name="maximum">
-                     <number>16384</number>
-                    </property>
-                    <property name="value">
-                     <number>704</number>
-                    </property>
-                    <property name="keyboardTracking">
-                     <bool>false</bool>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="5" column="2">
-                   <widget class="QLabel" name="grid_heightLabel">
-                    <property name="text">
-                     <string>ASM 网格高度 / px</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="5" column="3">
-                   <widget class="QSpinBox" name="grid_height">
-                    <property name="minimum">
-                     <number>32</number>
-                    </property>
-                    <property name="maximum">
-                     <number>16384</number>
-                    </property>
-                    <property name="value">
-                     <number>704</number>
-                    </property>
-                    <property name="keyboardTracking">
-                     <bool>false</bool>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="5" column="4">
-                   <widget class="QLabel" name="sampling_umLabel">
-                    <property name="text">
-                     <string>ASM 采样 / μm</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="5" column="5">
-                   <widget class="QDoubleSpinBox" name="sampling_um">
-                    <property name="decimals">
-                     <number>3</number>
-                    </property>
-                    <property name="minimum">
-                     <double>0.1</double>
-                    </property>
-                    <property name="maximum">
-                     <double>100</double>
-                    </property>
-                    <property name="value">
-                     <double>8.0</double>
-                    </property>
-                    <property name="keyboardTracking">
-                     <bool>false</bool>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="6" column="0">
+                  <item row="1" column="0">
                    <widget class="QLabel" name="inter_slm_mmLabel">
                     <property name="text">
                      <string>双层 SLM1 → SLM2 / mm</string>
                     </property>
                    </widget>
                   </item>
-                  <item row="6" column="1">
+                  <item row="1" column="1">
                    <widget class="QDoubleSpinBox" name="inter_slm_mm">
                     <property name="decimals">
                      <number>3</number>
@@ -1068,14 +745,414 @@
                     </property>
                    </widget>
                   </item>
-                  <item row="6" column="2">
+                 </layout>
+                </widget>
+               </item>
+               <item>
+                <widget class="QGroupBox" name="slmParametersGroup">
+                 <property name="title">
+                  <string>SLM 有效区与相位控制</string>
+                 </property>
+                 <layout class="QGridLayout" name="slmParametersGrid" columnstretch="0,1,0,1,0,1">
+                  <property name="verticalSpacing"><number>4</number></property>
+                  <property name="horizontalSpacing"><number>8</number></property>
+                  <item row="0" column="0">
+                   <widget class="QLabel" name="slm1_widthLabel">
+                    <property name="text">
+                     <string>SLM1 有效宽度 / px</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="0" column="1">
+                   <widget class="QSpinBox" name="slm1_width">
+                    <property name="minimum">
+                     <number>8</number>
+                    </property>
+                    <property name="maximum">
+                     <number>1920</number>
+                    </property>
+                    <property name="value">
+                     <number>768</number>
+                    </property>
+                    <property name="keyboardTracking">
+                     <bool>false</bool>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="0" column="2">
+                   <widget class="QLabel" name="slm1_heightLabel">
+                    <property name="text">
+                     <string>SLM1 有效高度 / px</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="0" column="3">
+                   <widget class="QSpinBox" name="slm1_height">
+                    <property name="minimum">
+                     <number>8</number>
+                    </property>
+                    <property name="maximum">
+                     <number>1080</number>
+                    </property>
+                    <property name="value">
+                     <number>768</number>
+                    </property>
+                    <property name="keyboardTracking">
+                     <bool>false</bool>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="0" column="4">
+                   <widget class="QLabel" name="slm1_pitch_umLabel">
+                    <property name="text">
+                     <string>SLM1 像素间距 / μm</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="0" column="5">
+                   <widget class="QDoubleSpinBox" name="slm1_pitch_um">
+                    <property name="decimals">
+                     <number>3</number>
+                    </property>
+                    <property name="minimum">
+                     <double>0.1</double>
+                    </property>
+                    <property name="maximum">
+                     <double>100</double>
+                    </property>
+                    <property name="value">
+                     <double>4.5</double>
+                    </property>
+                    <property name="keyboardTracking">
+                     <bool>false</bool>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="1" column="0">
+                   <widget class="QLabel" name="slm1_controls_widthLabel">
+                    <property name="text">
+                     <string>SLM1 控制点宽 / px</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="1" column="1">
+                   <widget class="QSpinBox" name="slm1_controls_width">
+                    <property name="minimum">
+                     <number>8</number>
+                    </property>
+                    <property name="maximum">
+                     <number>1920</number>
+                    </property>
+                    <property name="value">
+                     <number>768</number>
+                    </property>
+                    <property name="keyboardTracking">
+                     <bool>false</bool>
+                    </property>
+                    <property name="toolTip">
+                     <string>优化器直接调整的控制点数。宽高与有效区相同时逐像素优化；较小矩形控制点插值到有效区。建议保持有效区宽高比，例如 1920×1080 可用 960×540。此参数用于全息生成与相机回环。</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="1" column="2">
+                   <widget class="QLabel" name="slm1_controls_heightLabel">
+                    <property name="text">
+                     <string>SLM1 控制点高 / px</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="1" column="3">
+                   <widget class="QSpinBox" name="slm1_controls_height">
+                    <property name="minimum">
+                     <number>8</number>
+                    </property>
+                    <property name="maximum">
+                     <number>1920</number>
+                    </property>
+                    <property name="value">
+                     <number>768</number>
+                    </property>
+                    <property name="keyboardTracking">
+                     <bool>false</bool>
+                    </property>
+                    <property name="toolTip">
+                     <string>优化器直接调整的控制点数。宽高与有效区相同时逐像素优化；较小矩形控制点插值到有效区。建议保持有效区宽高比，例如 1920×1080 可用 960×540。此参数用于全息生成与相机回环。</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="1" column="4" colspan="2">
+                   <widget class="QPushButton" name="matchControlsButton">
+                    <property name="text">
+                     <string>控制点匹配有效区</string>
+                    </property>
+                    <property name="autoDefault">
+                     <bool>false</bool>
+                    </property>
+                    <property name="toolTip">
+                     <string>把当前所选 SLM 的控制点宽高设置为其有效宽高，实现逐像素优化。只修改参数，不向硬件发送图像。更改有效区后可再次点击；手动降低控制点不会被自动覆盖。</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="2" column="0">
+                   <widget class="QLabel" name="slm2_widthLabel">
+                    <property name="text">
+                     <string>SLM2 有效宽度 / px</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="2" column="1">
+                   <widget class="QSpinBox" name="slm2_width">
+                    <property name="minimum">
+                     <number>8</number>
+                    </property>
+                    <property name="maximum">
+                     <number>1920</number>
+                    </property>
+                    <property name="value">
+                     <number>432</number>
+                    </property>
+                    <property name="keyboardTracking">
+                     <bool>false</bool>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="2" column="2">
+                   <widget class="QLabel" name="slm2_heightLabel">
+                    <property name="text">
+                     <string>SLM2 有效高度 / px</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="2" column="3">
+                   <widget class="QSpinBox" name="slm2_height">
+                    <property name="minimum">
+                     <number>8</number>
+                    </property>
+                    <property name="maximum">
+                     <number>1080</number>
+                    </property>
+                    <property name="value">
+                     <number>432</number>
+                    </property>
+                    <property name="keyboardTracking">
+                     <bool>false</bool>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="2" column="4">
+                   <widget class="QLabel" name="slm2_pitch_umLabel">
+                    <property name="text">
+                     <string>SLM2 像素间距 / μm</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="2" column="5">
+                   <widget class="QDoubleSpinBox" name="slm2_pitch_um">
+                    <property name="decimals">
+                     <number>3</number>
+                    </property>
+                    <property name="minimum">
+                     <double>0.1</double>
+                    </property>
+                    <property name="maximum">
+                     <double>100</double>
+                    </property>
+                    <property name="value">
+                     <double>8</double>
+                    </property>
+                    <property name="keyboardTracking">
+                     <bool>false</bool>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="3" column="0">
+                   <widget class="QLabel" name="slm2_controls_widthLabel">
+                    <property name="text">
+                     <string>SLM2 控制点宽 / px</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="3" column="1">
+                   <widget class="QSpinBox" name="slm2_controls_width">
+                    <property name="minimum">
+                     <number>8</number>
+                    </property>
+                    <property name="maximum">
+                     <number>1920</number>
+                    </property>
+                    <property name="value">
+                     <number>432</number>
+                    </property>
+                    <property name="keyboardTracking">
+                     <bool>false</bool>
+                    </property>
+                    <property name="toolTip">
+                     <string>优化器直接调整的控制点数。宽高与有效区相同时逐像素优化；较小矩形控制点插值到有效区。建议保持有效区宽高比，例如 1920×1080 可用 960×540。此参数用于全息生成与相机回环。</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="3" column="2">
+                   <widget class="QLabel" name="slm2_controls_heightLabel">
+                    <property name="text">
+                     <string>SLM2 控制点高 / px</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="3" column="3">
+                   <widget class="QSpinBox" name="slm2_controls_height">
+                    <property name="minimum">
+                     <number>8</number>
+                    </property>
+                    <property name="maximum">
+                     <number>1920</number>
+                    </property>
+                    <property name="value">
+                     <number>432</number>
+                    </property>
+                    <property name="keyboardTracking">
+                     <bool>false</bool>
+                    </property>
+                    <property name="toolTip">
+                     <string>优化器直接调整的控制点数。宽高与有效区相同时逐像素优化；较小矩形控制点插值到有效区。建议保持有效区宽高比，例如 1920×1080 可用 960×540。此参数用于全息生成与相机回环。</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="3" column="4">
+                   <widget class="QLabel" name="gray_invertedLabel">
+                    <property name="text">
+                     <string />
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="3" column="5">
+                   <widget class="QCheckBox" name="gray_inverted">
+                    <property name="text">
+                     <string>默认灰度相位反向</string>
+                    </property>
+                    <property name="checked">
+                     <bool>true</bool>
+                    </property>
+                   </widget>
+                  </item>
+                 </layout>
+                </widget>
+               </item>
+               <item>
+                <widget class="QGroupBox" name="samplingParametersGroup">
+                 <property name="title">
+                  <string>ASM 网格与目标采样</string>
+                 </property>
+                 <layout class="QGridLayout" name="samplingParametersGrid" columnstretch="0,1,0,1,0,1">
+                  <property name="verticalSpacing"><number>4</number></property>
+                  <property name="horizontalSpacing"><number>8</number></property>
+                  <item row="0" column="0" colspan="2"><widget class="QCheckBox" name="layered_sampling"><property name="text"><string>双 SLM 分层 ASM 采样</string></property><property name="toolTip"><string>两段分别使用各层采样间距，在层间按物理位置重采样复光场。取消勾选可使用旧版公共网格。</string></property></widget></item>
+                  <item row="0" column="2"><widget class="QLabel" name="slm1_sampling_umLabel"><property name="text"><string>SLM1 采样 / μm</string></property></widget></item>
+                  <item row="0" column="3">
+                   <widget class="QDoubleSpinBox" name="slm1_sampling_um">
+                    <property name="specialValueText"><string>随硬件像素间距</string></property>
+                    <property name="toolTip"><string>设为 0 跟随该层硬件像素间距，也可手动指定更细的采样。</string></property>
+                    <property name="decimals"><number>3</number></property>
+                    <property name="maximum"><double>100</double></property>
+                    <property name="singleStep"><double>0.1</double></property>
+                    <property name="keyboardTracking"><bool>false</bool></property>
+                   </widget>
+                  </item>
+                  <item row="0" column="4"><widget class="QLabel" name="slm2_sampling_umLabel"><property name="text"><string>SLM2 采样 / μm</string></property></widget></item>
+                  <item row="0" column="5">
+                   <widget class="QDoubleSpinBox" name="slm2_sampling_um">
+                    <property name="specialValueText"><string>随硬件像素间距</string></property>
+                    <property name="toolTip"><string>设为 0 跟随该层硬件像素间距，也可手动指定更细的采样。</string></property>
+                    <property name="decimals"><number>3</number></property>
+                    <property name="maximum"><double>100</double></property>
+                    <property name="singleStep"><double>0.1</double></property>
+                    <property name="keyboardTracking"><bool>false</bool></property>
+                   </widget>
+                  </item>
+                  <item row="2" column="0">
+                   <widget class="QLabel" name="grid_widthLabel">
+                    <property name="text">
+                     <string>ASM 网格宽度 / px</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="2" column="1">
+                   <widget class="QSpinBox" name="grid_width">
+                    <property name="minimum">
+                     <number>32</number>
+                    </property>
+                    <property name="maximum">
+                     <number>16384</number>
+                    </property>
+                    <property name="value">
+                     <number>704</number>
+                    </property>
+                    <property name="keyboardTracking">
+                     <bool>false</bool>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="2" column="2">
+                   <widget class="QLabel" name="grid_heightLabel">
+                    <property name="text">
+                     <string>ASM 网格高度 / px</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="2" column="3">
+                   <widget class="QSpinBox" name="grid_height">
+                    <property name="minimum">
+                     <number>32</number>
+                    </property>
+                    <property name="maximum">
+                     <number>16384</number>
+                    </property>
+                    <property name="value">
+                     <number>704</number>
+                    </property>
+                    <property name="keyboardTracking">
+                     <bool>false</bool>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="2" column="4">
+                   <widget class="QLabel" name="sampling_umLabel">
+                    <property name="text">
+                     <string>ASM 采样 / μm</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="2" column="5">
+                   <widget class="QDoubleSpinBox" name="sampling_um">
+                    <property name="decimals">
+                     <number>3</number>
+                    </property>
+                    <property name="minimum">
+                     <double>0.1</double>
+                    </property>
+                    <property name="maximum">
+                     <double>100</double>
+                    </property>
+                    <property name="value">
+                     <double>8.0</double>
+                    </property>
+                    <property name="keyboardTracking">
+                     <bool>false</bool>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="3" column="0"><widget class="QLabel" name="slm2GridWidthLabel"><property name="text"><string>SLM2 网格宽度 / px</string></property></widget></item>
+                  <item row="3" column="1"><widget class="QLineEdit" name="slm2GridWidth"><property name="readOnly"><bool>true</bool></property><property name="toolTip"><string>按两层物理视野及 SLM2 的采样间距计算。</string></property></widget></item>
+                  <item row="3" column="2"><widget class="QLabel" name="slm2GridHeightLabel"><property name="text"><string>SLM2 网格高度 / px</string></property></widget></item>
+                  <item row="3" column="3"><widget class="QLineEdit" name="slm2GridHeight"><property name="readOnly"><bool>true</bool></property><property name="toolTip"><string>按两层物理视野及 SLM2 的采样间距计算。</string></property></widget></item>
+                  <item row="1" column="4" colspan="2"><widget class="QCheckBox" name="auto_grid_size"><property name="text"><string>按倍率自动计算网格</string></property><property name="toolTip"><string>按当前倍率、有效区、目标视野和采样间距计算宽高。取消后可手动指定首层网格。</string></property></widget></item>
+                  <item row="1" column="0">
                    <widget class="QLabel" name="grid_marginLabel">
                     <property name="text">
                      <string>计算视野预留倍率</string>
                     </property>
                    </widget>
                   </item>
-                  <item row="6" column="3">
+                  <item row="1" column="1">
                    <widget class="QDoubleSpinBox" name="grid_margin">
                     <property name="toolTip">
                      <string>按有效物理尺寸扩展计算视野，同时必须覆盖目标视野；不是重建倍率，也不是 FFT 补零倍率。</string>
@@ -1097,14 +1174,14 @@
                     </property>
                    </widget>
                   </item>
-                  <item row="6" column="4">
+                  <item row="1" column="2">
                    <widget class="QLabel" name="grid_limitLabel">
                     <property name="text">
                      <string>网格单轴上限 / px</string>
                     </property>
                    </widget>
                   </item>
-                  <item row="6" column="5">
+                  <item row="1" column="3">
                    <widget class="QSpinBox" name="grid_limit">
                     <property name="toolTip">
                      <string>用户设置的资源上限，默认 4096；提高上限不保证显存足够。允许最高 16384。</string>
@@ -1123,14 +1200,24 @@
                     </property>
                    </widget>
                   </item>
-                  <item row="7" column="0">
+                  <item row="4" column="0" colspan="6">
+                   <widget class="QLabel" name="gridResourceLabel">
+                    <property name="text">
+                     <string />
+                    </property>
+                    <property name="wordWrap">
+                     <bool>true</bool>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="5" column="0">
                    <widget class="QLabel" name="output_widthLabel">
                     <property name="text">
                      <string>目标计算宽度 / px</string>
                     </property>
                    </widget>
                   </item>
-                  <item row="7" column="1">
+                  <item row="5" column="1">
                    <widget class="QSpinBox" name="output_width">
                     <property name="minimum">
                      <number>16</number>
@@ -1146,14 +1233,14 @@
                     </property>
                    </widget>
                   </item>
-                  <item row="7" column="2">
+                  <item row="5" column="2">
                    <widget class="QLabel" name="output_heightLabel">
                     <property name="text">
                      <string>目标计算高度 / px</string>
                     </property>
                    </widget>
                   </item>
-                  <item row="7" column="3">
+                  <item row="5" column="3">
                    <widget class="QSpinBox" name="output_height">
                     <property name="minimum">
                      <number>16</number>
@@ -1169,7 +1256,7 @@
                     </property>
                    </widget>
                   </item>
-                  <item row="7" column="4" colspan="2">
+                  <item row="5" column="4" colspan="2">
                    <widget class="QPushButton" name="matchTargetButton">
                     <property name="text">
                      <string>匹配目标比例</string>
@@ -1182,7 +1269,7 @@
                     </property>
                    </widget>
                   </item>
-                  <item row="8" column="0" colspan="6">
+                  <item row="6" column="0" colspan="6">
                    <widget class="QLabel" name="targetSamplingLabel">
                     <property name="text">
                      <string>目标计算：640×640；目标采样：5.4×5.4 μm</string>
@@ -1195,149 +1282,25 @@
                     </property>
                    </widget>
                   </item>
-                  <item row="9" column="0">
-                   <widget class="QLabel" name="stepsLabel">
-                    <property name="text">
-                     <string>全息优化步数</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="9" column="1">
-                   <widget class="QSpinBox" name="steps">
-                    <property name="minimum">
-                     <number>1</number>
-                    </property>
-                    <property name="maximum">
-                     <number>20000</number>
-                    </property>
-                    <property name="value">
-                     <number>200</number>
-                    </property>
-                    <property name="keyboardTracking">
-                     <bool>false</bool>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="9" column="2">
-                   <widget class="QLabel" name="learning_rateLabel">
-                    <property name="text">
-                     <string>学习率</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="9" column="3">
-                   <widget class="QDoubleSpinBox" name="learning_rate">
-                    <property name="decimals">
-                     <number>5</number>
-                    </property>
-                    <property name="minimum">
-                     <double>0.00001</double>
-                    </property>
-                    <property name="maximum">
-                     <double>1</double>
-                    </property>
-                    <property name="value">
-                     <double>0.03</double>
-                    </property>
-                    <property name="keyboardTracking">
-                     <bool>false</bool>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="9" column="4">
-                   <widget class="QLabel" name="feedback_everyLabel">
-                    <property name="text">
-                     <string>回环逐步采集 / 步</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="9" column="5">
-                   <widget class="QSpinBox" name="feedback_every">
-                    <property name="minimum">
-                     <number>1</number>
-                    </property>
-                    <property name="maximum">
-                     <number>1</number>
-                    </property>
-                    <property name="value">
-                     <number>1</number>
-                    </property>
-                    <property name="keyboardTracking">
-                     <bool>false</bool>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="10" column="0">
-                   <widget class="QLabel" name="samplesLabel">
-                    <property name="text">
-                     <string>模型标定采集组数</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="10" column="1">
-                   <widget class="QSpinBox" name="samples">
-                    <property name="minimum">
-                     <number>8</number>
-                    </property>
-                    <property name="maximum">
-                     <number>1000</number>
-                    </property>
-                    <property name="value">
-                     <number>32</number>
-                    </property>
-                    <property name="keyboardTracking">
-                     <bool>false</bool>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="10" column="2">
-                   <widget class="QLabel" name="epochsLabel">
-                    <property name="text">
-                     <string>模型标定训练轮数</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="10" column="3">
-                   <widget class="QSpinBox" name="epochs">
-                    <property name="minimum">
-                     <number>1</number>
-                    </property>
-                    <property name="maximum">
-                     <number>10000</number>
-                    </property>
-                    <property name="value">
-                     <number>100</number>
-                    </property>
-                    <property name="keyboardTracking">
-                     <bool>false</bool>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="10" column="4">
-                   <widget class="QLabel" name="gray_invertedLabel">
-                    <property name="text">
-                     <string />
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="10" column="5">
-                   <widget class="QCheckBox" name="gray_inverted">
-                    <property name="text">
-                     <string>默认灰度相位反向</string>
-                    </property>
-                    <property name="checked">
-                     <bool>true</bool>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="11" column="0">
+                 </layout>
+                </widget>
+               </item>
+               <item>
+                <widget class="QGroupBox" name="trainingParametersGroup">
+                 <property name="title">
+                  <string>相位优化与模型训练</string>
+                 </property>
+                 <layout class="QGridLayout" name="trainingParametersGrid" columnstretch="0,1,0,1,0,1">
+                  <property name="verticalSpacing"><number>4</number></property>
+                  <property name="horizontalSpacing"><number>8</number></property>
+                  <item row="0" column="0">
                    <widget class="QLabel" name="initializationLabel">
                     <property name="text">
                      <string>相位初始化</string>
                     </property>
                    </widget>
                   </item>
-                  <item row="11" column="1">
+                  <item row="0" column="1">
                    <widget class="QComboBox" name="initialization">
                     <item>
                      <property name="text">
@@ -1351,14 +1314,14 @@
                     </item>
                    </widget>
                   </item>
-                  <item row="11" column="2">
+                  <item row="0" column="2">
                    <widget class="QLabel" name="init_range_radLabel">
                     <property name="text">
                      <string>随机相位半范围 / rad</string>
                     </property>
                    </widget>
                   </item>
-                  <item row="11" column="3">
+                  <item row="0" column="3">
                    <widget class="QDoubleSpinBox" name="init_range_rad">
                     <property name="toolTip">
                      <string>以中间灰度对应相位为中心，在 −此值～+此值范围随机初始化；0 为平相位。GS 也从此范围开始，不限制最终相位。</string>
@@ -1380,14 +1343,14 @@
                     </property>
                    </widget>
                   </item>
-                  <item row="11" column="4">
+                  <item row="0" column="4">
                    <widget class="QLabel" name="gs_iterationsLabel">
                     <property name="text">
                      <string>GS 初始化迭代数</string>
                     </property>
                    </widget>
                   </item>
-                  <item row="11" column="5">
+                  <item row="0" column="5">
                    <widget class="QSpinBox" name="gs_iterations">
                     <property name="toolTip">
                      <string>先做目标振幅约束与反向传播，再进入 Adam；双 SLM 依次投影。保留模拟误差最小的起点，不保证实物改善。</string>
@@ -1406,13 +1369,121 @@
                     </property>
                    </widget>
                   </item>
-                  <item row="12" column="0" colspan="6">
-                   <widget class="QLabel" name="gridResourceLabel">
+                  <item row="1" column="0">
+                   <widget class="QLabel" name="stepsLabel">
                     <property name="text">
-                     <string />
+                     <string>全息优化步数</string>
                     </property>
-                    <property name="wordWrap">
-                     <bool>true</bool>
+                   </widget>
+                  </item>
+                  <item row="1" column="1">
+                   <widget class="QSpinBox" name="steps">
+                    <property name="minimum">
+                     <number>1</number>
+                    </property>
+                    <property name="maximum">
+                     <number>20000</number>
+                    </property>
+                    <property name="value">
+                     <number>200</number>
+                    </property>
+                    <property name="keyboardTracking">
+                     <bool>false</bool>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="1" column="2">
+                   <widget class="QLabel" name="learning_rateLabel">
+                    <property name="text">
+                     <string>学习率</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="1" column="3">
+                   <widget class="QDoubleSpinBox" name="learning_rate">
+                    <property name="decimals">
+                     <number>5</number>
+                    </property>
+                    <property name="minimum">
+                     <double>0.00001</double>
+                    </property>
+                    <property name="maximum">
+                     <double>1</double>
+                    </property>
+                    <property name="value">
+                     <double>0.03</double>
+                    </property>
+                    <property name="keyboardTracking">
+                     <bool>false</bool>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="1" column="4">
+                   <widget class="QLabel" name="feedback_everyLabel">
+                    <property name="text">
+                     <string>回环逐步采集 / 步</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="1" column="5">
+                   <widget class="QSpinBox" name="feedback_every">
+                    <property name="minimum">
+                     <number>1</number>
+                    </property>
+                    <property name="maximum">
+                     <number>1</number>
+                    </property>
+                    <property name="value">
+                     <number>1</number>
+                    </property>
+                    <property name="keyboardTracking">
+                     <bool>false</bool>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="2" column="0">
+                   <widget class="QLabel" name="samplesLabel">
+                    <property name="text">
+                     <string>模型标定采集组数</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="2" column="1">
+                   <widget class="QSpinBox" name="samples">
+                    <property name="minimum">
+                     <number>8</number>
+                    </property>
+                    <property name="maximum">
+                     <number>1000</number>
+                    </property>
+                    <property name="value">
+                     <number>32</number>
+                    </property>
+                    <property name="keyboardTracking">
+                     <bool>false</bool>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="2" column="2">
+                   <widget class="QLabel" name="epochsLabel">
+                    <property name="text">
+                     <string>模型标定训练轮数</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="2" column="3">
+                   <widget class="QSpinBox" name="epochs">
+                    <property name="minimum">
+                     <number>1</number>
+                    </property>
+                    <property name="maximum">
+                     <number>10000</number>
+                    </property>
+                    <property name="value">
+                     <number>100</number>
+                    </property>
+                    <property name="keyboardTracking">
+                     <bool>false</bool>
                     </property>
                    </widget>
                   </item>
@@ -1975,17 +2046,194 @@
               </attribute>
               <layout class="QVBoxLayout" name="geometryDesignPageLayout">
                <item>
+                <widget class="QGroupBox" name="registrationGroup">
+                 <property name="title"><string>从已有全息结果定位与回环</string></property>
+                 <layout class="QGridLayout" name="registrationLayout" columnstretch="0,1,0,0">
+                  <item row="0" column="0"><widget class="QLabel" name="seedLabel"><property name="text"><string>起始相位</string></property></widget></item>
+                  <item row="0" column="1" colspan="2"><widget class="QLineEdit" name="seed_result"><property name="placeholderText"><string>单组 Direct-SGD 的 result.json（留空使用原初始化）</string></property><property name="clearButtonEnabled"><bool>true</bool></property></widget></item>
+                  <item row="0" column="3"><widget class="QPushButton" name="seedBrowse"><property name="text"><string>选择结果…</string></property><property name="autoDefault"><bool>false</bool></property></widget></item>
+                  <item row="1" column="0"><widget class="QLabel" name="scoreBorderLabel"><property name="text"><string>评分裁边 / 原目标 px</string></property></widget></item>
+                  <item row="1" column="1"><widget class="QSpinBox" name="score_border_px"><property name="maximum"><number>2048</number></property></widget></item>
+                  <item row="1" column="2"><widget class="QPushButton" name="registerTargetButton"><property name="text"><string>采集并定位目标</string></property><property name="autoDefault"><bool>false</bool></property></widget></item>
+                  <item row="1" column="3"><widget class="QPushButton" name="inspectRegistrationButton"><property name="text"><string>第三页核对</string></property><property name="autoDefault"><bool>false</bool></property></widget></item>
+                 </layout>
+                </widget>
+               </item>
+               <item>
                 <widget class="QGroupBox" name="geometryWorkflowGroup">
                  <property name="title">
-                  <string>单 SLM 几何标定</string>
+                  <string>单 SLM · 9×9 点阵标定</string>
                  </property>
-                 <layout class="QGridLayout" name="geometryWorkflowGroupLayout" columnstretch="0,1,0,1,0,1" rowstretch="0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1">
+                 <layout class="QGridLayout" name="geometryWorkflowGroupLayout" columnstretch="0,1,0,1,0,1">
                   <property name="horizontalSpacing">
                    <number>8</number>
                   </property>
                   <property name="verticalSpacing">
                    <number>6</number>
                   </property>
+                  <item row="1" column="0" colspan="1">
+                   <widget class="QLabel" name="geometryMappingComboBoxCaption">
+                    <property name="text">
+                     <string>映射方式</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="1" column="1" colspan="2">
+                   <widget class="QComboBox" name="geometryMappingComboBox">
+                    <property name="toolTip">
+                     <string>参数将保存到当前任务；修改光路与成像参数后需重新核验几何映射。</string>
+                    </property>
+                    <item>
+                     <property name="text">
+                      <string>平移 / 旋转 / 镜像 / 等比例尺度</string>
+                     </property>
+                    </item>
+                    <item>
+                     <property name="text">
+                      <string>仿射（含横纵尺度、剪切）</string>
+                     </property>
+                    </item>
+                    <item>
+                     <property name="text">
+                      <string>透视（平面成像）</string>
+                     </property>
+                    </item>
+                   </widget>
+                  </item>
+                  <item row="1" column="3" colspan="1">
+                   <widget class="QLabel" name="geometryToleranceSpinBoxCaption">
+                    <property name="text">
+                     <string>允许验证误差 / px</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="1" column="4" colspan="2">
+                   <widget class="QDoubleSpinBox" name="geometryToleranceSpinBox">
+                    <property name="decimals">
+                     <number>2</number>
+                    </property>
+                    <property name="minimum">
+                     <double>0</double>
+                    </property>
+                    <property name="maximum">
+                     <double>100</double>
+                    </property>
+                    <property name="value">
+                     <double>2</double>
+                    </property>
+                    <property name="keyboardTracking">
+                     <bool>false</bool>
+                    </property>
+                    <property name="toolTip">
+                     <string>按实际光路填写；改变尺寸或成像参数后需重新核验标定。</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="3" column="0" colspan="6">
+                   <layout class="QHBoxLayout" name="geometryButtonsLayout">
+                    <item>
+                     <widget class="QPushButton" name="geometryStartButton">
+                      <property name="text">
+                       <string>开始 9×9 点阵标定</string>
+                      </property>
+                      <property name="autoDefault">
+                       <bool>false</bool>
+                      </property>
+                      <property name="enabled">
+                       <bool>false</bool>
+                      </property>
+                      <property name="toolTip">
+                       <string>使用当前光路配置进行几何标定的载入、验证与应用。</string>
+                      </property>
+                     </widget>
+                    </item>
+                    <item>
+                     <widget class="QPushButton" name="geometryLoadButton">
+                      <property name="text">
+                       <string>载入标定配置…</string>
+                      </property>
+                      <property name="autoDefault">
+                       <bool>false</bool>
+                      </property>
+                      <property name="enabled">
+                       <bool>false</bool>
+                      </property>
+                      <property name="toolTip">
+                       <string>使用当前光路配置进行几何标定的载入、验证与应用。</string>
+                      </property>
+                     </widget>
+                    </item>
+                    <item>
+                     <widget class="QPushButton" name="geometrySaveButton">
+                      <property name="text">
+                       <string>保存标定配置…</string>
+                      </property>
+                      <property name="autoDefault">
+                       <bool>false</bool>
+                      </property>
+                      <property name="enabled">
+                       <bool>false</bool>
+                      </property>
+                      <property name="toolTip">
+                       <string>使用当前光路配置进行几何标定的载入、验证与应用。</string>
+                      </property>
+                     </widget>
+                    </item>
+                   </layout>
+                  </item>
+                  <item row="0" column="0" colspan="6">
+                   <widget class="QLabel" name="geometryRangeNote">
+                    <property name="text">
+                     <string>局部探测范围与完整重建目标分别验证。</string>
+                    </property>
+                    <property name="wordWrap">
+                     <bool>true</bool>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="2" column="3" colspan="1">
+                   <widget class="QLabel" name="geometry_exposure_targetLabel">
+                    <property name="text">
+                     <string>曝光亮度目标 / 满量程</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="2" column="4" colspan="2">
+                   <widget class="QDoubleSpinBox" name="geometry_exposure_target">
+                    <property name="minimum">
+                     <double>0.2</double>
+                    </property>
+                    <property name="maximum">
+                     <double>0.85</double>
+                    </property>
+                    <property name="value">
+                     <double>0.65</double>
+                    </property>
+                    <property name="decimals">
+                     <number>3</number>
+                    </property>
+                    <property name="keyboardTracking">
+                     <bool>false</bool>
+                    </property>
+                    <property name="toolTip">
+                     <string>探测图案的平滑峰值目标；曝光值不是定位检测阈值。</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="2" column="0" colspan="3">
+                   <widget class="QCheckBox" name="geometry_auto_exposure">
+                    <property name="text">
+                     <string>标定前自动准备曝光并锁定</string>
+                    </property>
+                    <property name="checked">
+                     <bool>false</bool>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="4" column="0" colspan="6">
+                   <widget class="QWidget" name="legacyGeometryFields">
+                    <property name="visible"><bool>false</bool></property>
+                    <layout class="QGridLayout" name="legacyGeometryLayout">
                   <item row="0" column="0">
                    <widget class="QLabel" name="geometryMethodLabel">
                     <property name="text">
@@ -1994,17 +2242,7 @@
                    </widget>
                   </item>
                   <item row="0" column="1" colspan="5">
-                   <widget class="QComboBox" name="geometry_method">
-                    <item>
-                     <property name="text">
-                      <string>光斑 / 圆环（目标平面）</string>
-                     </property>
-                    </item>
-                    <item>
-                     <property name="text">
-                      <string>中心棋盘格（SLM 面成像参考）</string>
-                     </property>
-                    </item>
+                   <widget class="QComboBox" name="geometry_method"><item><property name="text"><string>9×9 点阵</string></property></item>
                    </widget>
                   </item>
                   <item row="1" column="0">
@@ -2151,116 +2389,6 @@
                     </item>
                    </widget>
                   </item>
-                  <item row="4" column="0">
-                   <widget class="QLabel" name="geometryMappingComboBoxCaption">
-                    <property name="text">
-                     <string>映射方式</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="4" column="1" colspan="2">
-                   <widget class="QComboBox" name="geometryMappingComboBox">
-                    <property name="toolTip">
-                     <string>参数将保存到当前任务；修改光路与成像参数后需重新核验几何映射。</string>
-                    </property>
-                    <item>
-                     <property name="text">
-                      <string>平移 / 旋转 / 镜像 / 等比例尺度</string>
-                     </property>
-                    </item>
-                    <item>
-                     <property name="text">
-                      <string>仿射（含横纵尺度、剪切）</string>
-                     </property>
-                    </item>
-                    <item>
-                     <property name="text">
-                      <string>透视（平面成像）</string>
-                     </property>
-                    </item>
-                   </widget>
-                  </item>
-                  <item row="4" column="3">
-                   <widget class="QLabel" name="geometryToleranceSpinBoxCaption">
-                    <property name="text">
-                     <string>允许验证误差 / px</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="4" column="4" colspan="2">
-                   <widget class="QDoubleSpinBox" name="geometryToleranceSpinBox">
-                    <property name="decimals">
-                     <number>2</number>
-                    </property>
-                    <property name="minimum">
-                     <double>0</double>
-                    </property>
-                    <property name="maximum">
-                     <double>100</double>
-                    </property>
-                    <property name="value">
-                     <double>2</double>
-                    </property>
-                    <property name="keyboardTracking">
-                     <bool>false</bool>
-                    </property>
-                    <property name="toolTip">
-                     <string>按实际光路填写；改变尺寸或成像参数后需重新核验标定。</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="5" column="0" colspan="6">
-                   <layout class="QHBoxLayout" name="geometryButtonsLayout">
-                    <item>
-                     <widget class="QPushButton" name="geometryStartButton">
-                      <property name="text">
-                       <string>开始几何标定</string>
-                      </property>
-                      <property name="autoDefault">
-                       <bool>false</bool>
-                      </property>
-                      <property name="enabled">
-                       <bool>false</bool>
-                      </property>
-                      <property name="toolTip">
-                       <string>使用当前光路配置进行几何标定的载入、验证与应用。</string>
-                      </property>
-                     </widget>
-                    </item>
-                    <item>
-                     <widget class="QPushButton" name="geometryLoadButton">
-                      <property name="text">
-                       <string>载入标定配置…</string>
-                      </property>
-                      <property name="autoDefault">
-                       <bool>false</bool>
-                      </property>
-                      <property name="enabled">
-                       <bool>false</bool>
-                      </property>
-                      <property name="toolTip">
-                       <string>使用当前光路配置进行几何标定的载入、验证与应用。</string>
-                      </property>
-                     </widget>
-                    </item>
-                    <item>
-                     <widget class="QPushButton" name="geometrySaveButton">
-                      <property name="text">
-                       <string>保存标定配置…</string>
-                      </property>
-                      <property name="autoDefault">
-                       <bool>false</bool>
-                      </property>
-                      <property name="enabled">
-                       <bool>false</bool>
-                      </property>
-                      <property name="toolTip">
-                       <string>使用当前光路配置进行几何标定的载入、验证与应用。</string>
-                      </property>
-                     </widget>
-                    </item>
-                   </layout>
-                  </item>
                   <item row="6" column="0" colspan="3">
                    <widget class="QCheckBox" name="geometry_independent_range">
                     <property name="text">
@@ -2343,16 +2471,6 @@
                     </property>
                     <property name="autoDefault">
                      <bool>false</bool>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="8" column="0" colspan="6">
-                   <widget class="QLabel" name="geometryRangeNote">
-                    <property name="text">
-                     <string>局部探测范围与完整重建目标分别验证。</string>
-                    </property>
-                    <property name="wordWrap">
-                     <bool>true</bool>
                     </property>
                    </widget>
                   </item>
@@ -2666,45 +2784,6 @@
                     </property>
                    </widget>
                   </item>
-                  <item row="18" column="0">
-                   <widget class="QLabel" name="geometry_exposure_targetLabel">
-                    <property name="text">
-                     <string>曝光亮度目标 / 满量程</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="18" column="1">
-                   <widget class="QDoubleSpinBox" name="geometry_exposure_target">
-                    <property name="minimum">
-                     <double>0.2</double>
-                    </property>
-                    <property name="maximum">
-                     <double>0.85</double>
-                    </property>
-                    <property name="value">
-                     <double>0.65</double>
-                    </property>
-                    <property name="decimals">
-                     <number>3</number>
-                    </property>
-                    <property name="keyboardTracking">
-                     <bool>false</bool>
-                    </property>
-                    <property name="toolTip">
-                     <string>探测图案的平滑峰值目标；曝光值不是定位检测阈值。</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="18" column="2" colspan="2">
-                   <widget class="QCheckBox" name="geometry_auto_exposure">
-                    <property name="text">
-                     <string>标定前自动准备曝光并锁定</string>
-                    </property>
-                    <property name="checked">
-                     <bool>false</bool>
-                    </property>
-                   </widget>
-                  </item>
                   <item row="18" column="4" colspan="2">
                    <widget class="QCheckBox" name="geometry_movement_check">
                     <property name="text">
@@ -2723,6 +2802,9 @@
                     <property name="wordWrap">
                      <bool>true</bool>
                     </property>
+                   </widget>
+                  </item>
+                    </layout>
                    </widget>
                   </item>
                  </layout>
@@ -3521,6 +3603,26 @@
                  </property>
                 </spacer>
                </item>
+              </layout>
+             </widget>
+             <widget class="QWidget" name="alignmentPage">
+              <attribute name="title"><string>DMD 基准对准</string></attribute>
+              <layout class="QGridLayout" name="alignmentGrid" columnstretch="0,1,0,1" rowstretch="0,0,0,0,0,1">
+               <item row="0" column="0" colspan="4"><widget class="QLabel" name="alignmentInstructions"><property name="wordWrap"><bool>true</bool></property><property name="text"><string>固定曝光和增益。先测 DMD 参考中心，再用局部光栅分别扫描两片 SLM，寻找能覆盖有效区的位置。随后在粗移位置加载 9×9 点阵精对准。测量结束恢复原画面，核对后再应用总补偿。</string></property></widget></item>
+               <item row="1" column="0"><widget class="QLabel" name="alignWidthLabel"><property name="text"><string>DMD 参考宽 / px</string></property></widget></item>
+               <item row="1" column="1"><widget class="QSpinBox" name="align_dmd_width"><property name="minimum"><number>64</number></property><property name="maximum"><number>8192</number></property><property name="value"><number>640</number></property></widget></item>
+               <item row="1" column="2"><widget class="QLabel" name="alignHeightLabel"><property name="text"><string>DMD 参考高 / px</string></property></widget></item>
+               <item row="1" column="3"><widget class="QSpinBox" name="align_dmd_height"><property name="minimum"><number>64</number></property><property name="maximum"><number>8192</number></property><property name="value"><number>640</number></property></widget></item>
+               <item row="2" column="0"><widget class="QLabel" name="alignStepLabel"><property name="text"><string>正反试移量 / SLM px</string></property></widget></item>
+               <item row="2" column="1"><widget class="QSpinBox" name="align_step"><property name="minimum"><number>1</number></property><property name="maximum"><number>512</number></property><property name="value"><number>8</number></property></widget></item>
+               <item row="2" column="2"><widget class="QLabel" name="alignLimitLabel"><property name="text"><string>最大补偿量 / SLM px</string></property></widget></item>
+               <item row="2" column="3"><widget class="QSpinBox" name="align_limit"><property name="minimum"><number>1</number></property><property name="maximum"><number>512</number></property><property name="value"><number>64</number></property></widget></item>
+               <item row="3" column="0"><widget class="QLabel" name="alignToleranceLabel"><property name="text"><string>复拍误差上限 / CCD px</string></property></widget></item>
+               <item row="3" column="1"><widget class="QDoubleSpinBox" name="align_tolerance_px"><property name="minimum"><double>0.05</double></property><property name="maximum"><double>20</double></property><property name="value"><double>2</double></property></widget></item>
+               <item row="3" column="2"><widget class="QLabel" name="alignScanLabel"><property name="text"><string>照明扫描每轴分区数</string></property></widget></item>
+               <item row="3" column="3"><widget class="QSpinBox" name="align_scan_count"><property name="minimum"><number>3</number></property><property name="maximum"><number>15</number></property><property name="value"><number>7</number></property><property name="toolTip"><string>7 表示每片扫描 7×7 块；两片共采 98 幅扫描图。分区越细，采集耗时及存储越大。</string></property></widget></item>
+               <item row="4" column="0" colspan="4"><widget class="QLabel" name="alignmentSummary"><property name="wordWrap"><bool>true</bool></property><property name="text"><string>等待测量。</string></property></widget></item>
+               <item row="5" column="0" colspan="2" alignment="Qt::AlignTop"><widget class="QPushButton" name="applyAlignmentButton"><property name="text"><string>确认并应用双 SLM 补偿…</string></property><property name="autoDefault"><bool>false</bool></property></widget></item>
               </layout>
              </widget>
              <widget class="QWidget" name="directPage">

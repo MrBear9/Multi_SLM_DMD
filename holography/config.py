@@ -21,6 +21,8 @@ class HolographyConfig:
     target: str = ''
     target_kind: str = 'file'
     model_path: str = ''
+    seed_result: str = ''
+    score_border_px: int = 0
     slm1_lut_source: str = 'model'
     slm2_lut_source: str = 'model'
     lut_profiles: dict = field(default_factory=dict)
@@ -31,27 +33,31 @@ class HolographyConfig:
     lut_carrier_x: float = 0.
     lut_carrier_y: float = 0.
     wavelength_nm: float = 532.
-    slm1_width: int = 432
-    slm1_height: int = 432
-    slm1_pitch_um: float = 8.
-    slm2_width: int = 768
-    slm2_height: int = 768
-    slm2_pitch_um: float = 4.5
+    slm1_width: int = 768
+    slm1_height: int = 768
+    slm1_pitch_um: float = 4.5
+    slm2_width: int = 432
+    slm2_height: int = 432
+    slm2_pitch_um: float = 8.
     slm1_distance_mm: float = 300.
     slm2_distance_mm: float = 100.
     inter_slm_mm: float = 200.
     grid_width: int = 1152
     grid_height: int = 1152
     grid_margin: float = 1.5
+    auto_grid_size: bool = False  # Historical jobs store explicit grid dimensions.
     grid_limit: int = 4096
     sampling_um: float = 4.5
+    layered_sampling: bool = False  # Missing in historical shared-grid jobs.
+    slm1_sampling_um: float = 0.0  # Zero follows the physical pixel pitch.
+    slm2_sampling_um: float = 0.0
     initialization: str = 'random'
     init_range_rad: float = 3.141593  # pi at the UI's six-decimal precision
     gs_iterations: int = 30
-    slm1_controls_width: int = 432
-    slm1_controls_height: int = 432
-    slm2_controls_width: int = 768
-    slm2_controls_height: int = 768
+    slm1_controls_width: int = 768
+    slm1_controls_height: int = 768
+    slm2_controls_width: int = 432
+    slm2_controls_height: int = 432
     steps: int = 200
     learning_rate: float = .03
     samples: int = 32
@@ -86,6 +92,12 @@ class HolographyConfig:
     checker_rows: int = 5
     geometry_pattern: str = 'sequential'
     geometry_tolerance: float = 2.
+    align_dmd_width: int = 640
+    align_dmd_height: int = 640
+    align_step: int = 8
+    align_limit: int = 64
+    align_scan_count: int = 7
+    align_tolerance_px: float = 2.
     geometry_independent_range: bool = False
     geometry_width_um: float = 1000.
     geometry_height_um: float = 1000.
@@ -140,15 +152,15 @@ class HolographyConfig:
     @classmethod
     def defaults(cls, mode='slm1'):
         """Fresh hardware setup. from_dict keeps the historical missing-field defaults."""
-        config = cls(mode=mode, sizing_mode='reference', slm1_distance_mm=200.,
-                     output_width=640, output_height=640, checker_cell_px=32)
+        config = cls(mode=mode, sizing_mode='reference', layered_sampling=True, auto_grid_size=True, slm1_distance_mm=200.,
+                     output_width=640, output_height=640, checker_cell_px=32, geometry_method='dot_array')
         config.resolve_target_size()
         config.geometry_width_um, config.geometry_height_um = config.reference_size()
         config.sampling_um, config.grid_width, config.grid_height = config.native_asm_grid()
         return config
 
     def native_asm_grid(self):
-        """Use the finest active hardware pitch on the shared propagation grid."""
+        """Suggest a hardware-based grid for the selected mode."""
         pitch = min(getattr(self, key + '_pitch_um') for key in self.active_slms)
         minimum = replace(self, sampling_um=pitch, grid_width=32, grid_height=32)
         report = minimum.grid_report()
@@ -183,7 +195,7 @@ class HolographyConfig:
 
     @property
     def live(self):
-        return self.operation in ('feedback', 'calibrate', 'geometry', 'lut')
+        return self.operation in ('feedback', 'calibrate', 'geometry', 'registration', 'lut', 'alignment')
 
     def reference_size(self):
         if self.reference_source == 'custom':
@@ -209,7 +221,7 @@ class HolographyConfig:
     def exposure_for(self, current):
         if not self.stage_exposure_enabled:
             return current
-        return self.geometry_exposure_us if self.operation in ('geometry','lut') else self.reconstruction_exposure_us
+        return self.geometry_exposure_us if self.operation in ('geometry','lut','alignment') else self.reconstruction_exposure_us
 
     def shape(self, key):
         return getattr(self, key + '_height'), getattr(self, key + '_width')
@@ -220,6 +232,18 @@ class HolographyConfig:
     @property
     def grid_shape(self):
         return self.grid_height, self.grid_width
+
+    @property
+    def uses_layer_grids(self):
+        return self.mode == 'dual' and self.layered_sampling
+
+    def propagation_pitch(self, key):
+        if not self.uses_layer_grids:
+            return self.sampling_um
+        value = getattr(self, key + '_sampling_um') or getattr(self, key + '_pitch_um')
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError(f'{key.upper()} ASM 采样间距必须为正数。')
+        return value
 
     def required_grid_extent(self, axis):
         extent = max(getattr(self, k + '_' + axis) * getattr(self, k + '_pitch_um')
@@ -237,24 +261,73 @@ class HolographyConfig:
         self.validate_grid_policy()
         if not math.isfinite(self.sampling_um) or self.sampling_um <= 0:
             raise ValueError('sampling_um 必须是有限正数。')
-        sizes = []
+        first_pitch = self.propagation_pitch(self.active_slms[0])
+        last_pitch = self.propagation_pitch(self.active_slms[-1])
+        sizes, last_sizes = [], []
         for axis in ('width', 'height'):
             current = getattr(self, 'grid_' + axis)
-            required = self.required_grid_extent(axis) / self.sampling_um
-            sizes.append(current if current >= required else math.ceil(required / 64) * 64)
+            extent = self.required_grid_extent(axis)
+            required = extent / first_pitch
+            if self.auto_grid_size:
+                first = max(32, math.ceil(required - 1e-10))
+            else:
+                first = current if current >= required else math.ceil(required / 64) * 64
+            # Keep the destination inside the propagated source window while
+            # covering the requested aperture, including fractional pitch ratios.
+            last = max(32, math.ceil(extent / last_pitch - 1e-10),
+                       math.floor(first * first_pitch / last_pitch + 1e-10))
+            first = max(first, math.ceil(last * last_pitch / first_pitch - 1e-10))
+            sizes.append(first)
+            last_sizes.append(last)
         w, h = sizes
-        return {'width': w, 'height': h, 'fits': max(w, h) <= self.grid_limit,
-                'fft_array_mib': (2*w)*(2*h)*8/1024**2}
+        lw, lh = last_sizes
+        shapes = {self.active_slms[0]: (h, w), self.active_slms[-1]: (lh, lw)}
+        return {'width': w, 'height': h, 'shapes': shapes,
+                'fits': max(w, h, lw, lh) <= self.grid_limit,
+                'fft_array_mib': 32 * max(w*h, lw*lh) / 1024**2}
+
+    def describe_grids(self, report):
+        return ' → '.join(f'{k.upper()} {w}×{h} @ {self.propagation_pitch(k):g} μm'
+                          for k, (h, w) in report['shapes'].items())
 
     def fit_grid(self):
         self.resolve_target_size()
         report = self.grid_report()
         if not report['fits']:
-            raise ValueError(f"当前参数需要 ASM 网格 {report['width']}×{report['height']}，"
+            raise ValueError(f"当前参数需要 ASM 网格 {self.describe_grids(report)}，"
                              f'超过所设单轴上限 {self.grid_limit}。请调整采样、预留倍率或有效区域，'
                              '也可在资源允许时提高网格上限；硬件像素间距应保持真实值。')
         self.grid_width, self.grid_height = report['width'], report['height']
         return self
+
+    def alignment_layer(self, key):
+        distance = self.inter_slm_mm + self.slm2_distance_mm
+        return replace(self, mode=key, slm1_distance_mm=distance)
+
+    def alignment_probe(self, key):
+        from .geometry_limits import alignment_probe_scale
+        scale = alignment_probe_scale(self)
+        return replace(self.alignment_layer(key),
+                       target_width_um=self.target_width_um * scale,
+                       target_height_um=self.target_height_um * scale)
+
+    def validate_alignment(self):
+        from .geometry_limits import check_array_sampling
+        if type(self.align_scan_count) is not int or not 3 <= self.align_scan_count <= 15:
+            raise ValueError('照明扫描每轴分区数应为 3～15。')
+        if self.mode != 'dual' or self.camera_optical_path == 'unsupported':
+            raise ValueError('完整对准需要双 SLM 自由传播光路；目标平面之后可用中继镜头。')
+        for value in (self.align_dmd_width,self.align_dmd_height):
+            if type(value) is not int or not 64 <= value <= 8192:
+                raise ValueError('DMD 参考宽高需要为 64～8192 个面板像素。')
+        if not (type(self.align_step) is int and type(self.align_limit) is int
+                and 1 <= self.align_step <= self.align_limit <= 512):
+            raise ValueError('偏移试移量须在 1 px 至最大补偿量之间，最大补偿量不超过 512 px。')
+        if not .05 <= self.align_tolerance_px <= 20:
+            raise ValueError('请设置有效的 CCD 验证误差限值（0.05～20 px）。')
+        for key in ('slm1','slm2'):
+            check_array_sampling(self.alignment_probe(key))
+
 
     def validate(self):
         from .lut import validate_settings
@@ -269,6 +342,18 @@ class HolographyConfig:
             return self
         self.resolve_target_size()
         checker=self.operation=='geometry' and self.geometry_method=='checkerboard'
+        alignment = self.operation == 'alignment'
+        array = self.geometry_method == 'dot_array' or alignment
+        if alignment:
+            self.validate_alignment()
+        registration = self.operation == 'registration'
+        if registration and (not self.seed_result or self.mode == 'dual'):
+            raise ValueError('目标图配准需要单片 SLM 和 Direct-SGD 起始结果。')
+        if self.seed_result and self.operation in ('registration', 'feedback'):
+            if self.mode == 'dual' or self.target_kind != 'file':
+                raise ValueError('使用 Direct-SGD 起始相位时，请选择单片 SLM 和原始目标图文件。')
+        if type(self.score_border_px) is not int or self.score_border_px < 0:
+            raise ValueError('评分裁边需要非负整数。')
         self.validate_grid_policy()
         for name in ('feedback_auto_calibrate','feedback_online_model','model_background'):
             if type(getattr(self,name)) is not bool:
@@ -288,7 +373,7 @@ class HolographyConfig:
                 raise ValueError(f'{name} 需要在 {low}～{high} 之间。')
         if self.operation=='feedback' and (self.feedback_every!=1 or self.feedback_min_lr>self.learning_rate):
             raise ValueError('回环必须逐步实拍；最小步长不能大于初始学习率。')
-        if self.mode not in ('slm1', 'slm2', 'dual') or self.operation not in ('generate', 'feedback', 'calibrate', 'geometry'):
+        if self.mode not in ('slm1', 'slm2', 'dual') or self.operation not in ('generate', 'feedback', 'calibrate', 'geometry','registration','alignment'):
             raise ValueError('未知全息模式或操作。')
         for name, choices in {
             'initialization': ('random', 'gs'),
@@ -299,7 +384,7 @@ class HolographyConfig:
             'camera_profile': ('connected', 'toup', 'dvp'),
             'magnification_source': ('manual', 'calibrated'),
             'geometry_mapping': ('similarity', 'affine', 'perspective'),
-            'geometry_method': ('probes', 'checkerboard'),
+            'geometry_method': ('probes', 'checkerboard', 'dot_array'),
             'geometry_pattern': ('sequential', 'asymmetric'),
             'geometry_assistance': ('automatic', 'manual', 'on_failure'),
             'geometry_detector': ('spot', 'ring'),
@@ -340,19 +425,24 @@ class HolographyConfig:
             raise ValueError('圆环分析半径需要在 12～1024 原始相机像素之间。')
         if self.geometry_probe_radius_um <= 0 or self.geometry_axicon_period_um <= 0:
             raise ValueError('圆形相位区半径和轴锥周期必须大于零。')
-        if not checker and self.geometry_probe != 'focus' and self.geometry_detector != 'ring':
+        if not (checker or array or registration) and self.geometry_probe != 'focus' and self.geometry_detector != 'ring':
             raise ValueError('圆形相位区与轴锥探测图案请使用圆环中心检测。')
-        if not checker and self.geometry_probe=='disk' and self.mode!='dual':
+        if not (checker or array or registration) and self.geometry_probe=='disk' and self.mode!='dual':
             key=self.active_slms[0]
             radius_limit=(min(self.shape(key))-5)*getattr(self,key+'_pitch_um')/2
             if self.geometry_probe_radius_um>=radius_limit:
                 raise ValueError(f'圆形相位区半径应小于 {radius_limit:g} μm，以便边缘完整位于有效区域内。')
+        uses_asm = not (checker or registration or alignment or (array and self.operation=='geometry'))
+        if self.auto_grid_size and uses_asm:
+            self.fit_grid()
         for key, low, high in (('grid_width', 32, self.grid_limit), ('grid_height', 32, self.grid_limit),
                                ('gs_iterations', 1, 1000),
                                ('geometry_repeats', 1, 5),
                                ('steps', 1, 20000), ('samples', 8, 1000), ('epochs', 1, 10000),
                                ('output_width', 16, 4096), ('output_height', 16, 4096), ('average_frames', 1, 100),
                                ('discard_frames', 0, 100), ('feedback_every', 1, 1000)):
+            if key in ('grid_width', 'grid_height') and self.auto_grid_size and not uses_asm:
+                continue  # Geometric probes and registration do not allocate this FFT grid.
             v = getattr(self, key)
             if type(v) is not int or not low <= v <= high:
                 raise ValueError(f'{key} 需要整数 {low}～{high}。')
@@ -365,19 +455,24 @@ class HolographyConfig:
                 raise ValueError(key + ' 有效区域超出 1920×1080 面板。')
         if self.settle_seconds < 0 or not 0 <= self.camera_dark < self.camera_white:
             raise ValueError('稳定时间或相机黑白电平无效。')
-        for axis, label in (('width', '宽度'), ('height', '高度')):
-            if not checker and getattr(self, 'grid_' + axis) * self.sampling_um < self.required_grid_extent(axis):
-                raise ValueError('ASM 网格' + label + '视野不足，请增大对应网格。')
-        if not checker and self.sampling_um > min(getattr(self, k + '_pitch_um') for k in self.active_slms):
-            raise ValueError('首版全息模型要求数值采样不粗于所用 SLM 像素间距。')
+        if uses_asm:
+            for k in self.active_slms:
+                if self.propagation_pitch(k) > getattr(self, k + '_pitch_um'):
+                    raise ValueError(f'{k.upper()} 数值采样不能粗于其硬件像素间距。')
+            report = self.grid_report()
+            if not report['fits']:
+                raise ValueError('ASM 网格超过上限，需要 ' + self.describe_grids(report))
+            for axis, label in (('width', '宽度'), ('height', '高度')):
+                if report[axis] > getattr(self, 'grid_' + axis):
+                    raise ValueError(f'ASM 网格{label}视野不足，需要 ' + self.describe_grids(report))
         if self.geometry_profile:
             from .geometry import validate_profile
             validate_profile(self.geometry_profile, self)
         if self.magnification_source == 'calibrated' and not self.geometry_profile:
             raise ValueError('请先载入并应用通过验证的几何标定。')
-        if self.live and self.operation != 'geometry' and not self.mapping_confirmed:
+        if self.live and self.operation not in ('geometry','registration','alignment') and not self.mapping_confirmed:
             raise ValueError('请确认相机坐标映射、线性输出、固定曝光及黑白电平。')
-        if self.operation not in ('calibrate', 'geometry') and self.target_kind == 'file' and not self.target:
+        if self.operation not in ('calibrate', 'geometry', 'alignment') and self.target_kind == 'file' and not self.target:
             raise ValueError('请选择目标强度图。')
         return self
 
@@ -386,6 +481,9 @@ class HolographyConfig:
                  'slm1_distance_mm', 'slm2_distance_mm', 'inter_slm_mm', 'output_width', 'output_height',
                  'target_width_um', 'target_height_um')
         result = {key: getattr(self, key) for key in names}
+        if self.uses_layer_grids:
+            del result['sampling_um']
+            result['layer_sampling_um'] = [self.propagation_pitch(k) for k in self.active_slms]
         from .lut import signature
         lut_signature = signature(self)
         if lut_signature:

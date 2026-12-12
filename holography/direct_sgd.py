@@ -1,6 +1,7 @@
 """Single-panel Direct-SGD and pitch/P/K sweeps, run in the external worker."""
 from dataclasses import asdict, replace
 import csv
+import hashlib
 import json
 import math
 import shutil
@@ -109,6 +110,7 @@ def run_direct(config, root, emit):
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     torch.set_num_threads(min(4, torch.get_num_threads()))
     amplitude = target_amplitude(config.target, phase_shape(config))
+    target_digest = hashlib.sha256(amplitude.astype('<f4',copy=False).tobytes()).hexdigest()
     preview(amplitude, root/'target.png')
     emit('preview', kind='target', path=str(root/'target.png'))
     target = torch.from_numpy(amplitude).to(device)
@@ -138,7 +140,8 @@ def run_direct(config, root, emit):
                             direct_start_um=float(pitch),direct_stop_um=float(pitch))
             result = folder/'result.json'
             result.write_text(json.dumps(dict(schema=1, config=asdict(point), paths={config.mode:str(phase.relative_to(folder))},
-                effective_pitch_um=float(pitch), amplitude_mse=loss),ensure_ascii=False,indent=2),encoding='utf-8')
+                effective_pitch_um=float(pitch), target_amplitude_sha256=target_digest,
+                amplitude_mse=loss),ensure_ascii=False,indent=2),encoding='utf-8')
             rows.writerow([pitch,p,k,method,config.direct_seed,loss,copy.relative_to(root),result.relative_to(root)])
             file.flush()
     emit('result',path=str(result if total==1 else manifest),

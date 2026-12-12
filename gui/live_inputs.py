@@ -13,6 +13,7 @@ from ..devices.zkwx_slm import controller as images
 HOLOGRAPHY_PATTERNS = {'聚焦 / 菲涅尔': 'focus', '圆形相位区': 'disk', '轴锥': 'axicon'}
 MANUAL_FRESNEL = '菲涅尔（手动周期）'
 CALIBRATION_CHECKERBOARD = '中心棋盘格（标定）'
+ALIGNMENT_ARRAY = '9×9 聚焦点阵（完整光路对准）'
 
 
 class LiveInputs:
@@ -43,7 +44,7 @@ class LiveInputs:
 
     def check_idle(self):
         w = self.window
-        if getattr(w, 'automation_active', w.calibration.active) or w.disconnecting or w.device_task is not None:
+        if w.automation_active or w.disconnecting or w.device_task is not None:
             raise ValueError('请等待标定、连接或上传操作完成。')
 
     def pause_inputs(self, keys):
@@ -93,7 +94,7 @@ class LiveInputs:
             with Image.open(path) as image:
                 image.verify()
                 if key in ('slm1', 'slm2'):
-                    valid_modes = {'L'} if key == 'slm2' else {'1', 'L', 'I', 'I;16'}
+                    valid_modes = {'L'} if key == 'slm1' else {'1', 'L', 'I', 'I;16'}
                     if image.mode not in valid_modes:
                         raise ValueError(f'{key.upper()} 相位图格式不正确：{path.name} ({image.mode})')
                     if native_size is not None and image.size != native_size:
@@ -240,6 +241,9 @@ class LiveInputs:
         manual = None
         if key in ('slm1','slm2'):
             menu.addSeparator()
+            array_action = menu.addAction(ALIGNMENT_ARRAY)
+            array_action.setToolTip('使用完整光路对准的参数，只向当前 SLM 加载点阵相位。')
+            actions[array_action] = ALIGNMENT_ARRAY
             for name in HOLOGRAPHY_PATTERNS:
                 action=menu.addAction(name)
                 action.setToolTip('读取全息标定当前参数，生成目标中心的探测相位；按有效尺寸及当前偏移显示。')
@@ -289,13 +293,17 @@ class LiveInputs:
         display = w.devices[key].display
         path = Path(self.directory.name) / f'{key}_{uuid4().hex}.bmp'
         description=name
-        if name in HOLOGRAPHY_PATTERNS or name in (MANUAL_FRESNEL,CALIBRATION_CHECKERBOARD):
-            from ..holography.probe_phase import focus_phase, manual_fresnel_phase
-            config=w.holography.phase_test_config(key,HOLOGRAPHY_PATTERNS.get(name,'focus'))
+        if name in HOLOGRAPHY_PATTERNS or name in (MANUAL_FRESNEL,CALIBRATION_CHECKERBOARD,ALIGNMENT_ARRAY):
+            from ..holography.probe_phase import array_phase, focus_phase, manual_fresnel_phase
+            probe = 'alignment_array' if name == ALIGNMENT_ARRAY else HOLOGRAPHY_PATTERNS.get(name,'focus')
+            config=w.holography.phase_test_config(key,probe)
             h,width=config.shape(key)
             if width>display.width or h>display.height:
                 raise ValueError(f'{key.upper()} 全息有效区域超出当前面板，请在全息参数中调整。')
-            if name==CALIBRATION_CHECKERBOARD:
+            if name == ALIGNMENT_ARRAY:
+                image = Image.fromarray(array_phase(config))
+                description = f'{name} · 跨度 {config.target_width_um:.0f} × {config.target_height_um:.0f} μm'
+            elif name==CALIBRATION_CHECKERBOARD:
                 from ..holography.checkerboard import board
                 image=Image.fromarray(board(config)[0])
                 description=f'{name} · 格宽 {config.checker_cell_px} px · 内角点 {config.checker_columns}×{config.checker_rows}'
@@ -334,10 +342,12 @@ class LiveInputs:
     @staticmethod
     def test_values(key, values, name):
         values = dict(values)
+        if key == 'slm1' and name.startswith(ALIGNMENT_ARRAY):
+            values['slm1BackgroundSpinBox'] = 0
         if name == '全黑':
             values.update({key + 'RotationSpinBox': 0.0, key + 'HorizontalFlipCheckBox': False,
                        key + 'VerticalFlipCheckBox': False, key + 'OffsetXSpinBox': 0,
-                       key + 'OffsetYSpinBox': 0, 'slm2BackgroundSpinBox': 0})
+                       key + 'OffsetYSpinBox': 0, 'slm1BackgroundSpinBox': 0})
         if key == 'dmd':
             values['dmdPixelModeComboBox'] = '保持原图'
         return values
@@ -377,7 +387,7 @@ class LiveInputs:
 
     def update_actions(self):
         w = self.window
-        available = not (w.disconnecting or w.device_task is not None or getattr(w, 'automation_active', w.calibration.active))
+        available = not (w.disconnecting or w.device_task is not None or w.automation_active)
         for key in ('dmd', 'slm1', 'slm2'):
             ordinary = not self.network(key)
             getattr(w, key + 'ImportImagesButton').setEnabled(available and ordinary and w.device_enabled(key))

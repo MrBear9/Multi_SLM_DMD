@@ -8,10 +8,12 @@ import torch
 from .metrics import amplitude_loss,physical_proxy_loss
 
 
-def optimize(model,controls,target,config,root,capture,emit,trainer=None):
+def optimize(model,controls,target,config,root,capture,emit,trainer=None,scoring=(slice(None),slice(None))):
     root=Path(root);optimizer=torch.optim.Adam(controls.values(),lr=config.learning_rate)
     records=[];accepted_steps=0;stalled=0;last_candidate=None
     def native(): return {k:model.native_gray(p,k) for k,p in controls.items()}
+    def crop(image): return image[...,scoring[0],scoring[1]]
+    target = crop(target)
     def record(item):
         records.append(item)
         with (root/'feedback_history.jsonl').open('a',encoding='utf-8') as stream:
@@ -29,7 +31,7 @@ def optimize(model,controls,target,config,root,capture,emit,trainer=None):
         for repeat in range(config.feedback_verify_repeats):
             label=name if repeat==0 else f'{name}_repeat_{repeat:02d}'
             observed=capture(gray,label)
-            score=float(amplitude_loss(observed,target))
+            score=float(amplitude_loss(crop(observed),target))
             if not np.isfinite(score): raise ValueError('实拍误差不是有限数值。')
             scores.append(score);observations.append(observed)
         index=int(np.argmin(np.abs(np.asarray(scores)-np.median(scores))))
@@ -52,7 +54,7 @@ def optimize(model,controls,target,config,root,capture,emit,trainer=None):
             saved_optimizer=copy.deepcopy(optimizer.state_dict())
             optimizer.zero_grad()
             prediction=model(native())
-            proxy=physical_proxy_loss(prediction,observed,target)
+            proxy=physical_proxy_loss(crop(prediction),crop(observed),target)
             if not torch.isfinite(proxy): raise ValueError('回环梯度损失不是有限数值。')
             proxy.backward()
             if any(p.grad is None or not torch.isfinite(p.grad).all() for p in controls.values()):
@@ -61,7 +63,7 @@ def optimize(model,controls,target,config,root,capture,emit,trainer=None):
             with torch.no_grad():
                 for p in controls.values():p.clamp_(0,1)
                 proposal={k:v.detach().clone() for k,v in native().items()}
-                simulated=float(amplitude_loss(model(proposal),target))
+                simulated=float(amplitude_loss(crop(model(proposal)),target))
             name=f'iteration_{step+1:05d}_try_{retry:02d}'
             trial,trial_observed,trial_spread,trial_scores=measure(proposal,name)
             last_candidate=name
@@ -87,7 +89,7 @@ def optimize(model,controls,target,config,root,capture,emit,trainer=None):
             # Reload the accepted pattern, also obtaining a fresh physical value
             # for the next gradient. A rejected pattern never becomes the base.
             restored=capture(current,f'restore_{step+1:05d}_{retry:02d}')
-            restored_score=float(amplitude_loss(restored,target))
+            restored_score=float(amplitude_loss(crop(restored),target))
             drift=abs(restored_score-score)
             record({'kind':'restore','step':step+1,'camera_loss':restored_score,'reference_loss':score})
             if drift>max(.02,3*tolerance):

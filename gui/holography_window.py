@@ -9,18 +9,39 @@ from PyQt5 import QtCore, QtGui, QtWidgets, uic
 
 from ..holography.config import HolographyConfig
 from ..utils.paths import TOOLS_ROOT
+from .configuration_sections import ConfigurationSection
+from .experiment_window import ExperimentWindow
 from .holography_settings import HolographySettings, CONTROLS, STORED_FIELDS
 
 ENVIRONMENT_FIELDS = ('pythonPath', 'workerPath', 'outputPath')
-OPERATIONS = ('generate', 'feedback', 'calibrate', 'direct')
+OPERATIONS = ('generate', 'feedback', 'calibrate', 'direct', 'alignment')
+MODE_HINTS = (
+    '使用 SLM1。请核对 SLM1 的有效区域、像素间距和到目标平面的距离。',
+    '使用 SLM2。请核对 SLM2 的有效区域、像素间距和到目标平面的距离。',
+    '光依次经过 SLM1 和 SLM2。请填写两片之间的距离，以及 SLM2 到目标平面的距离。',
+)
+OPERATION_HINTS = {
+    'generate': '在电脑上计算目标图的相位。选好目标图、目标尺寸和传播距离后点「开始」，完成后可加载相位查看实拍。',
+    'feedback': '用 CCD 实拍结果改进当前目标图的相位。连接所选 SLM 和相机，核对目标 ROI，固定照明和曝光，再点「开始」。',
+    'calibrate': '用多组测试相位和 CCD 实拍图拟合传播模型，供后续生成或回环复用。先核对映射和曝光，设置采集组数与训练轮数，再点「开始」。',
+    'direct': '用单片 SLM 离线生成相位或批量比较参数。选择 SLM1 或 SLM2，在 Direct-SGD 页选目标图，设置距离、采样间距和 P、K，再点「开始」。',
+    'alignment': '连接显示器输出型 DMD、双 SLM 和 CCD，固定曝光与增益后点「开始」。程序先逐片扫描照明，再从粗移位置测 9×9 点阵。核对粗移、精修和复拍残差后点「确认并应用双 SLM 补偿」。',
+}
 VIEW_FIELDS = ('targetDesignViewComboBox', 'cameraDesignViewComboBox',
                'showTargetRoiCheckBox', 'rectifyTargetCheckBox')
 
 
-class HolographyWindow(QtWidgets.QDialog):
+class HolographyWindow(ExperimentWindow):
     def __init__(self, controller):
         super().__init__(controller.window)
         uic.loadUi(str(TOOLS_ROOT/'ui'/'HolographyWindow.ui'), self)
+        for group in (self.propagationPathGroup, self.slmParametersGroup,
+                      self.samplingParametersGroup, self.trainingParametersGroup):
+            index = self.opticsPageLayout.indexOf(group)
+            self.opticsPageLayout.removeWidget(group)
+            section = ConfigurationSection(group)
+            self.opticsPageLayout.insertWidget(index, section)
+            section.toggle.setChecked(group in (self.propagationPathGroup, self.slmParametersGroup))
         self.contentLogSplitter.setStretchFactor(0, 1)
         self.contentLogSplitter.setStretchFactor(1, 0)
         self.contentLogSplitter.setCollapsible(0, False)
@@ -37,9 +58,13 @@ class HolographyWindow(QtWidgets.QDialog):
         self.controller = controller
         self.preferences = QtCore.QSettings('Qing', 'Holography')
         self.pythonPath.setText(self.preferences.value('python', '' if getattr(sys, 'frozen', False) else sys.executable))
-        self.workerPath.setText(self.preferences.value('worker', str(TOOLS_ROOT/'holography'/'worker.py')))
+        self.bundled_worker = TOOLS_ROOT/'holography'/'worker.py'
+        saved_worker = self.preferences.value('worker', '', type=str)
+        self.workerPath.setText(saved_worker if saved_worker and Path(saved_worker).is_file()
+                                else str(self.bundled_worker))
         self.outputPath.setText(self.preferences.value('output', str(Path.cwd()/'output'/'holography')))
         self.log.setMaximumBlockCount(500)
+        self.last_guidance = (None, None)
         self.pixmaps = {}
         self.seed = 17
         for name in ('pythonPath', 'workerPath', 'target', 'model_path', 'outputPath'):
@@ -47,6 +72,7 @@ class HolographyWindow(QtWidgets.QDialog):
         self.startButton.clicked.connect(lambda: self.guarded(controller.start))
         self.stopButton.clicked.connect(controller.cancel)
         self.applyButton.clicked.connect(lambda: self.guarded(controller.apply_result))
+        self.applyAlignmentButton.clicked.connect(lambda: self.guarded(controller.apply_alignment))
         self.loadResultButton.clicked.connect(lambda: self.guarded(self.load_result))
         self.closeButton.clicked.connect(self.close)
         self.loadConfigButton.clicked.connect(lambda: self.guarded(self.load_config))
@@ -64,7 +90,7 @@ class HolographyWindow(QtWidgets.QDialog):
         self.mapping_confirmed.setToolTip('原始相机坐标：X 向右、Y 向下；先水平/垂直翻转，再按图像坐标旋转。有效采样应包含 Binning 和目标平面到传感器的倍率。此处不自动推断光路方向。')
         self.camera_white.setToolTip('输入相机实际饱和码值：8 位常为 255；12 位未左移常为 4095；16 位容器不一定代表 65535。')
         for name in ('grid_width', 'grid_height'):
-            getattr(self, name).setToolTip('宽、高分别决定计算点数，乘以 ASM 采样间距得到各方向视野。开始时不足的方向自动增大，保留已足够的手动值；FFT 两个方向均采用 2 倍零填充。')
+            getattr(self, name).setToolTip('勾选自动计算时，宽高随倍率、采样间距和目标视野变化。取消勾选可手动填写，运行时会补足视野。')
         self.cameraCenterButton.setToolTip('只填入原始帧几何中心；不代表已完成几何标定，不自动勾选确认。')
         self.source_note = ('入射照明为首片 SLM 有效区内的均匀参考；实物请固定 DMD/光源。'
                             '连接但未参与优化的另一片 SLM 将设为全黑，任务结束恢复。')
@@ -73,10 +99,16 @@ class HolographyWindow(QtWidgets.QDialog):
         from .holography_lut import HolographyLutPanel
         self.lut_panel = HolographyLutPanel(self)
         self.settings = HolographySettings(self)
+        self.seedBrowse.clicked.connect(lambda: self.guarded(self.browse_seed))
+        self.registerTargetButton.clicked.connect(lambda: self.guarded(lambda: controller.start('registration')))
+        self.inspectRegistrationButton.clicked.connect(lambda: self.guarded(self.settings.inspect_registration))
+        self.seed_result.textChanged.connect(lambda _: self.settings.preview_timer.start(150))
         self.directBrowse.clicked.connect(lambda: self.browse('target'))
         self.target.textChanged.connect(self.directTargetPath.setText)
         self.directTargetPath.textChanged.connect(self.target.setText)
         self.operation.currentIndexChanged.connect(self.select_operation_page)
+        self.mode.currentIndexChanged.connect(self.log_selection)
+        self.operation.currentIndexChanged.connect(self.log_selection)
         for name in ('direct_scan','direct_full_panel','direct_start_um','direct_stop_um',
                      'direct_step_um','direct_padding','direct_supersampling','direct_kernel',
                      'slm1_pitch_um','slm2_pitch_um','slm1_width','slm1_height','slm2_width','slm2_height','wavelength_nm'):
@@ -98,7 +130,9 @@ class HolographyWindow(QtWidgets.QDialog):
         self.readGeometryExposureButton.clicked.connect(lambda: self.guarded(lambda: self.read_exposure('geometry_exposure_us')))
         self.readReconstructionExposureButton.clicked.connect(lambda: self.guarded(lambda: self.read_exposure('reconstruction_exposure_us')))
         self.set_values(HolographyConfig.defaults())
-        for name in ('grid_width','grid_height','grid_margin','grid_limit','sampling_um',
+        self.layered_sampling.toggled.connect(self.update_grid_report)
+        self.auto_grid_size.toggled.connect(self.update_grid_report)
+        for name in ('grid_width','grid_height','grid_margin','grid_limit','sampling_um','slm1_sampling_um','slm2_sampling_um',
                      'slm1_width','slm1_height','slm1_pitch_um','slm2_width','slm2_height','slm2_pitch_um',
                      'target_width_um','target_height_um'):
             getattr(self,name).valueChanged.connect(self.update_grid_report)
@@ -124,15 +158,42 @@ class HolographyWindow(QtWidgets.QDialog):
         self.settings.changed()
 
     def update_grid_report(self, *_):
-        if not hasattr(self, 'settings'):
+        if not hasattr(self, 'settings') or self.settings.loading:
             return
         try:
             config = self.values().resolve_target_size()
+            layered = config.uses_layer_grids
+            self.layered_sampling.setVisible(config.mode == 'dual')
+            for slm in ('slm1', 'slm2'):
+                control = getattr(self, slm+'_sampling_um')
+                control.setSpecialValueText(f"随硬件（{getattr(config, slm+'_pitch_um'):g} μm）")
+                control.setVisible(layered)
+                getattr(self, slm+'_sampling_umLabel').setVisible(layered)
+            self.sampling_um.setVisible(not layered)
+            self.sampling_umLabel.setVisible(not layered)
+            for name in ('slm2GridWidth', 'slm2GridHeight'):
+                getattr(self, name).setVisible(layered)
+                getattr(self, name+'Label').setVisible(layered)
+            for axis, label in (('width','宽度'), ('height','高度')):
+                getattr(self, f'grid_{axis}Label').setText(
+                    ('SLM1 网格' if layered else 'ASM 网格') + label + ' / px')
             report = config.grid_report()
             w, h = report['width'], report['height']
+            for control, size in ((self.grid_width, w), (self.grid_height, h)):
+                with QtCore.QSignalBlocker(control):
+                    control.setReadOnly(config.auto_grid_size)
+                    control.setButtonSymbols(control.NoButtons if config.auto_grid_size else control.UpDownArrows)
+                    control.setMaximum(max(16384, size) if config.auto_grid_size else 16384)
+                    if config.auto_grid_size:
+                        control.setValue(size)
+            if layered:
+                height2, width2 = report['shapes']['slm2']
+                self.slm2GridWidth.setText(str(width2))
+                self.slm2GridHeight.setText(str(height2))
             status = '；超过所设上限，无法开始' if not report['fits'] else ''
+            description = (config.describe_grids(report) if layered else f'预计网格 {w}×{h}；FFT {2*w}×{2*h}')
             self.gridResourceLabel.setText(
-                f'预计网格 {w}×{h}；FFT {2*w}×{2*h}；单个复数数组约 '
+                f'{description}；最大单个 FFT 复数数组约 '
                 f"{report['fft_array_mib']:.0f} MiB（训练总占用更高，未检测显存）{status}")
         except ValueError as exc:
             self.gridResourceLabel.setText(str(exc))
@@ -199,6 +260,19 @@ class HolographyWindow(QtWidgets.QDialog):
         # Change signals can clear confirmation while restoring other controls.
         self.mapping_confirmed.setChecked(config.mapping_confirmed)
         self.update_controls()
+        self.log_selection()
+
+    def log_selection(self, *_):
+        if self.settings.loading:
+            return
+        mode = self.mode.currentIndex()
+        operation = OPERATIONS[self.operation.currentIndex()]
+        old_mode, old_operation = self.last_guidance
+        if mode != old_mode:
+            self.log.appendPlainText(f'【{self.mode.currentText()}】{MODE_HINTS[mode]}')
+        if operation != old_operation:
+            self.log.appendPlainText(f'【{self.operation.currentText()}】{OPERATION_HINTS[operation]}')
+        self.last_guidance = mode, operation
 
     def match_control_sizes(self):
         for key in self.values().active_slms:
@@ -231,6 +305,22 @@ class HolographyWindow(QtWidgets.QDialog):
             path, _ = QtWidgets.QFileDialog.getOpenFileName(self, '选择文件', field.text(), filters[name])
         if path:
             field.setText(path)
+
+    def browse_seed(self):
+        from ..holography.target_registration import read_seed
+        from ..holography.direct_plan import phase_shape
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(self,'选择 Direct-SGD 单组结果',self.seed_result.text(),'Result (result.json)')
+        if path:
+            source = read_seed(path)
+            self.seed_result.setText(path)
+            self.target_kind.setCurrentIndex(0)
+            if Path(source.target).is_file():
+                self.target.setText(source.target)
+            else:
+                self.target.clear()
+                self.log.appendPlainText('请在「目标与尺寸」选择该次训练使用的原图。')
+            height, width = phase_shape(source)
+            self.log.appendPlainText(f'起始相位：{source.mode.upper()} · {width}×{height} px · 离线距离 {source.direct_distance_mm:g} mm。请核对当前有效区和实际距离。')
 
     def use_camera_center(self):
         packet = self.controller.window.camera_preview_packet
@@ -315,6 +405,9 @@ class HolographyWindow(QtWidgets.QDialog):
         self.pixmaps.pop('target', None)
         if self.operation.currentIndex() == OPERATIONS.index('direct'):
             self.settingsTabs.setCurrentWidget(self.directPage)
+        elif self.operation.currentIndex() == OPERATIONS.index('alignment'):
+            self.mode.setCurrentIndex(2)
+            self.settingsTabs.setCurrentWidget(self.alignmentPage)
         self.settings.preview_timer.start(0)
 
     def update_direct_summary(self, *_):
@@ -338,19 +431,27 @@ class HolographyWindow(QtWidgets.QDialog):
     def update_controls(self, *_):
         running = self.controller.active
         direct = self.operation.currentIndex() == OPERATIONS.index('direct')
+        aligning = self.operation.currentIndex() == OPERATIONS.index('alignment')
+        self.settingsTabs.setTabVisible(self.settingsTabs.indexOf(self.alignmentPage),aligning)
+        self.applyAlignmentButton.setEnabled(aligning and not running and self.controller.pending_alignment is not None)
         self.settingsTabs.setTabVisible(self.settingsTabs.indexOf(self.directPage),direct)
         for page in (self.targetDesignPage,self.cameraPage,self.geometryDesignPage,self.feedbackPage):
-            self.settingsTabs.setTabVisible(self.settingsTabs.indexOf(page),not direct)
+            visible = not direct and not (aligning and page in (self.geometryDesignPage,self.feedbackPage))
+            self.settingsTabs.setTabVisible(self.settingsTabs.indexOf(page),visible)
         self.descriptionLabel.setText('单 SLM · 绿通道 sRGB 转振幅，按相位尺寸居中裁剪目标。P、K 越大，所需显存越多。' if direct else self.source_note)
         self.designPreviewNotice.setVisible(not direct)
+        if aligning:
+            self.descriptionLabel.setText('以 DMD 中心为参考，测量两片 SLM 在当前 CCD 观察平面的横向补偿。')
+            self.designPreviewNotice.setVisible(False)
         if direct:
             self.update_direct_summary()
         self.parameterContents.setEnabled(not running)
         for name in ('mode','operation','loadConfigButton','saveConfigButton','loadResultButton'):
             getattr(self, name).setEnabled(not running)
         self.startButton.setEnabled(not running and (not direct or self.mode.currentIndex()!=2))
+        self.mode.setEnabled(not running and not aligning)
         self.stopButton.setEnabled(running)
-        self.applyButton.setEnabled(not running and self.controller.result_path is not None)
+        self.applyButton.setEnabled(not running and not aligning and self.controller.result_path is not None)
         if running:
             return
         active = ('slm1','slm2') if self.mode.currentIndex()==2 else (('slm1','slm2')[self.mode.currentIndex()],)
@@ -477,4 +578,6 @@ class HolographyWindow(QtWidgets.QDialog):
             self.log.appendPlainText('正在停止任务并恢复显示，请稍后关闭。')
             event.ignore()
         else:
+            if self.help_dialog is not None:
+                self.help_dialog.close()
             event.accept()

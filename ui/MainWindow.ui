@@ -58,7 +58,7 @@ QLabel#dmdStateLabel, QLabel#slm1StateLabel, QLabel#slm2StateLabel, QLabel#ccdSt
 QLabel#dmdPanelInfoLabel, QLabel#slm1PanelInfoLabel, QLabel#slm2PanelInfoLabel, QLabel#ccdPanelInfoLabel, QLabel#dmdActiveAreaLabel, QLabel#slm1ActiveAreaLabel, QLabel#slm2ActiveAreaLabel, QLabel#ccdActiveAreaLabel { color: #65788f; font-size: 11px; }
 QLabel#dmdFrameInfoLabel, QLabel#slm1FrameInfoLabel, QLabel#slm2FrameInfoLabel, QLabel#ccdFrameInfoLabel { color: #536b86; font-size: 11px; }
 QLabel#previewHintLabel { font-size: 14px; font-weight: 600; color: #29476b; }
-QLabel#dmdOutputHintLabel, QLabel#slm2OutputHintLabel { color: #7e8ea2; font-size: 11px; }
+QLabel#dmdOutputHintLabel, QLabel#slm1OutputHintLabel { color: #7e8ea2; font-size: 11px; }
 QFrame#dmdPreviewCard QPushButton, QFrame#slm1PreviewCard QPushButton, QFrame#slm2PreviewCard QPushButton, QFrame#ccdPreviewCard QPushButton { padding: 5px 4px; }
 
 QWidget#dmdControlsWidget, QWidget#slm1ControlsWidget, QWidget#slm2ControlsWidget, QWidget#ccdControlsWidget { background: transparent; }
@@ -374,7 +374,7 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
               <item row="0" column="1">
                <widget class="QGroupBox" name="slm1ConfigurationGroupBox">
                 <property name="title">
-                 <string>SLM1 · 中科微兴</string>
+                 <string>SLM1 · MagicHolo HDSLM45R</string>
                 </property>
                 <layout class="QGridLayout" name="slm1ConfigurationForm" columnstretch="0,1,0,1" rowstretch="0,0,0,0,0,1">
                  <property name="horizontalSpacing"><number>8</number></property>
@@ -389,7 +389,7 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                    </property>
                   </widget>
                  </item>
-                 <item row="0" column="1" colspan="3">
+                 <item row="0" column="1">
                   <widget class="QCheckBox" name="slm1EnabledCheckBox">
                    <property name="text">
                     <string>启用 SLM1</string>
@@ -448,10 +448,10 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                    <item>
                     <widget class="QLineEdit" name="slm1SdkPathEdit">
                      <property name="text">
-                      <string>tools/3rdparty/python_VS2015_x64</string>
+                      <string>tools/3rdparty/HDSLM_SDK_0612/HDSLM_API/Bin</string>
                      </property>
                      <property name="toolTip">
-                      <string>tools/3rdparty/python_VS2015_x64</string>
+                      <string>tools/3rdparty/HDSLM_SDK_0612/HDSLM_API/Bin</string>
                      </property>
                     </widget>
                    </item>
@@ -468,19 +468,19 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                   </layout>
                  </item>
                  <item row="3" column="0">
-                  <widget class="QLabel" name="slm1MonitorSpinBoxLabel">
+                  <widget class="QLabel" name="slm1DisplaySpinBoxLabel">
                    <property name="text">
-                    <string>显示器编号</string>
+                    <string>SDK display ID</string>
                    </property>
                    <property name="buddy">
-                    <cstring>slm1MonitorSpinBox</cstring>
+                    <cstring>slm1DisplaySpinBox</cstring>
                    </property>
                   </widget>
                  </item>
                  <item row="3" column="1">
-                  <widget class="QSpinBox" name="slm1MonitorSpinBox">
+                  <widget class="QSpinBox" name="slm1DisplaySpinBox">
                    <property name="toolTip">
-                    <string>使用设备枚举中的 Windows monitor 编号。自动选择排除主屏及 DMD、SLM2 已占用的显示区域；多个候选时需手动指定。</string>
+                    <string>使用设备枚举中的 SDK ID，不能直接填写 Windows monitor 编号。自动选择优先识别非主屏、1920×1080 的 HDSLM / MagicHolo 名称。</string>
                    </property>
                    <property name="minimum">
                     <number>-1</number>
@@ -497,6 +497,29 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                   </widget>
                  </item>
                  <item row="3" column="2">
+                  <widget class="QLabel" name="slm1BackgroundSpinBoxLabel">
+                   <property name="text">
+                    <string>外围灰度</string>
+                   </property>
+                   <property name="buddy">
+                    <cstring>slm1BackgroundSpinBox</cstring>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="3" column="3">
+                  <widget class="QSpinBox" name="slm1BackgroundSpinBox">
+                   <property name="minimum">
+                    <number>0</number>
+                   </property>
+                   <property name="maximum">
+                    <number>255</number>
+                   </property>
+                   <property name="value">
+                    <number>0</number>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="0" column="2">
                   <widget class="QLabel" name="slm1IntervalSpinBoxLabel">
                    <property name="text">
                     <string>播放间隔</string>
@@ -506,7 +529,7 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                    </property>
                   </widget>
                  </item>
-                 <item row="3" column="3">
+                 <item row="0" column="3">
                   <widget class="QDoubleSpinBox" name="slm1IntervalSpinBox">
                    <property name="decimals">
                     <number>2</number>
@@ -523,12 +546,15 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                    <property name="suffix">
                     <string> s</string>
                    </property>
+                   <property name="toolTip">
+                    <string>双 SLM 同步播放时使用 SLM1 的间隔；取消同步后可单独设置。</string>
+                   </property>
                   </widget>
                  </item>
                  <item row="4" column="0" colspan="4">
                   <widget class="QLabel" name="slm1GeometryLabel">
                    <property name="text">
-                    <string>面板 1920 × 1080 · 相位有效区通常为 432 × 432</string>
+                    <string>面板 1920 × 1080 · 相位有效区通常为 768 × 768</string>
                    </property>
                   </widget>
                  </item>
@@ -538,7 +564,7 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
               <item row="1" column="0">
                <widget class="QGroupBox" name="slm2ConfigurationGroupBox">
                 <property name="title">
-                 <string>SLM2 · MagicHolo HDSLM45R</string>
+                 <string>SLM2 · 中科微兴</string>
                 </property>
                 <layout class="QGridLayout" name="slm2ConfigurationForm" columnstretch="0,1,0,1" rowstretch="0,0,0,0,0,1">
                  <property name="horizontalSpacing"><number>8</number></property>
@@ -553,7 +579,7 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                    </property>
                   </widget>
                  </item>
-                 <item row="0" column="1">
+                 <item row="0" column="1" colspan="3">
                   <widget class="QCheckBox" name="slm2EnabledCheckBox">
                    <property name="text">
                     <string>启用 SLM2</string>
@@ -612,10 +638,10 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                    <item>
                     <widget class="QLineEdit" name="slm2SdkPathEdit">
                      <property name="text">
-                      <string>tools/3rdparty/HDSLM_SDK_0612/HDSLM_API/Bin</string>
+                      <string>tools/3rdparty/python_VS2015_x64</string>
                      </property>
                      <property name="toolTip">
-                      <string>tools/3rdparty/HDSLM_SDK_0612/HDSLM_API/Bin</string>
+                      <string>tools/3rdparty/python_VS2015_x64</string>
                      </property>
                     </widget>
                    </item>
@@ -632,19 +658,19 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                   </layout>
                  </item>
                  <item row="3" column="0">
-                  <widget class="QLabel" name="slm2DisplaySpinBoxLabel">
+                  <widget class="QLabel" name="slm2MonitorSpinBoxLabel">
                    <property name="text">
-                    <string>SDK display ID</string>
+                    <string>显示器编号</string>
                    </property>
                    <property name="buddy">
-                    <cstring>slm2DisplaySpinBox</cstring>
+                    <cstring>slm2MonitorSpinBox</cstring>
                    </property>
                   </widget>
                  </item>
                  <item row="3" column="1">
-                  <widget class="QSpinBox" name="slm2DisplaySpinBox">
+                  <widget class="QSpinBox" name="slm2MonitorSpinBox">
                    <property name="toolTip">
-                    <string>使用设备枚举中的 SDK ID，不能直接填写 Windows monitor 编号。自动选择优先识别非主屏、1920×1080 的 HDSLM / MagicHolo 名称。</string>
+                    <string>使用设备枚举中的 Windows monitor 编号。自动选择排除主屏及 DMD、SLM1 已占用的显示区域；多个候选时需手动指定。</string>
                    </property>
                    <property name="minimum">
                     <number>-1</number>
@@ -661,29 +687,6 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                   </widget>
                  </item>
                  <item row="3" column="2">
-                  <widget class="QLabel" name="slm2BackgroundSpinBoxLabel">
-                   <property name="text">
-                    <string>外围灰度</string>
-                   </property>
-                   <property name="buddy">
-                    <cstring>slm2BackgroundSpinBox</cstring>
-                   </property>
-                  </widget>
-                 </item>
-                 <item row="3" column="3">
-                  <widget class="QSpinBox" name="slm2BackgroundSpinBox">
-                   <property name="minimum">
-                    <number>0</number>
-                   </property>
-                   <property name="maximum">
-                    <number>255</number>
-                   </property>
-                   <property name="value">
-                    <number>0</number>
-                   </property>
-                  </widget>
-                 </item>
-                 <item row="0" column="2">
                   <widget class="QLabel" name="slm2IntervalSpinBoxLabel">
                    <property name="text">
                     <string>播放间隔</string>
@@ -693,7 +696,7 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                    </property>
                   </widget>
                  </item>
-                 <item row="0" column="3">
+                 <item row="3" column="3">
                   <widget class="QDoubleSpinBox" name="slm2IntervalSpinBox">
                    <property name="decimals">
                     <number>2</number>
@@ -710,15 +713,12 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                    <property name="suffix">
                     <string> s</string>
                    </property>
-                   <property name="toolTip">
-                    <string>双 SLM 同步播放时使用 SLM1 的间隔；取消同步后可单独设置。</string>
-                   </property>
                   </widget>
                  </item>
                  <item row="4" column="0" colspan="4">
                   <widget class="QLabel" name="slm2GeometryLabel">
                    <property name="text">
-                    <string>面板 1920 × 1080 · 相位有效区通常为 768 × 768</string>
+                    <string>面板 1920 × 1080 · 相位有效区通常为 432 × 432</string>
                    </property>
                   </widget>
                  </item>
@@ -2447,13 +2447,6 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
            </widget>
           </item>
           <item>
-           <widget class="QPushButton" name="calibrationSetupButton">
-            <property name="text">
-             <string>自动标定…</string>
-            </property>
-           </widget>
-          </item>
-          <item>
            <widget class="QPushButton" name="connectDevicesButton">
             <property name="text">
              <string>连接设备</string>
@@ -2573,16 +2566,6 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
           <item>
            <widget class="QPushButton" name="holographyPreviewButton">
             <property name="text"><string>全息生成…</string></property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QPushButton" name="autoCalibrateButton">
-            <property name="text">
-             <string>自动标定 / 光路对准</string>
-            </property>
-            <property name="toolTip">
-             <string>配置 ASM＋SGD 训练和相机反馈标定；使用普通 DMD、双 SLM 与真实相机。demo 棋盘格不参与实物标定。</string>
-            </property>
            </widget>
           </item>
           <item>
@@ -3357,7 +3340,7 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                  <item>
                   <widget class="QLabel" name="slm1TitleLabel">
                    <property name="text">
-                    <string>SLM1 · 中科微兴</string>
+                    <string>SLM1 · MagicHolo</string>
                    </property>
                   </widget>
                  </item>
@@ -3845,12 +3828,9 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                      </layout>
                     </item>
                     <item>
-                     <widget class="QCheckBox" name="slm1HoldLastFrameCheckBox">
-                      <property name="checked">
-                       <bool>true</bool>
-                      </property>
+                     <widget class="QLabel" name="slm1OutputHintLabel">
                       <property name="text">
-                       <string>保持末帧</string>
+                       <string>偏移单位：面板像素</string>
                       </property>
                      </widget>
                     </item>
@@ -3954,7 +3934,7 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                  <item>
                   <widget class="QLabel" name="slm2TitleLabel">
                    <property name="text">
-                    <string>SLM2 · MagicHolo</string>
+                    <string>SLM2 · 中科微兴</string>
                    </property>
                   </widget>
                  </item>
@@ -4442,9 +4422,12 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                      </layout>
                     </item>
                     <item>
-                     <widget class="QLabel" name="slm2OutputHintLabel">
+                     <widget class="QCheckBox" name="slm2HoldLastFrameCheckBox">
+                      <property name="checked">
+                       <bool>true</bool>
+                      </property>
                       <property name="text">
-                       <string>偏移单位：面板像素</string>
+                       <string>保持末帧</string>
                       </property>
                      </widget>
                     </item>

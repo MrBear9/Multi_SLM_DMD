@@ -44,11 +44,11 @@ def select_monitor(monitors: list[Monitor], requested_index: int | None,
         return candidates[0]
     if len(candidates) > 1:
         raise RuntimeError(
-            'SLM1 自动选择存在多个未占用的副屏，请指定 Windows monitor 编号：'
+            '中科微兴 SLM 自动选择存在多个未占用的副屏，请指定 Windows monitor 编号：'
             + '; '.join(f'monitor {m.index}: {m.width}x{m.height} @ ({m.left}, {m.top})' for m in candidates)
         )
     raise RuntimeError(
-        'SLM1 没有可自动选择的未占用副屏。请检查扩展显示连接，或按设备枚举结果手动指定 Windows monitor 编号。'
+        '中科微兴 SLM 没有可自动选择的未占用副屏。请检查扩展显示连接，或按设备枚举结果手动指定 Windows monitor 编号。'
     )
 
 
@@ -124,7 +124,7 @@ def canvas_origin(
     left = (monitor.width - width) // 2 + offset_x
     top = (monitor.height - height) // 2 + offset_y
     if width <= 0 or height <= 0 or width > monitor.width or height > monitor.height:
-        raise ValueError("The SLM1 phase image size exceeds the display.")
+        raise ValueError("The Zhongke Weixing phase image size exceeds the display.")
     return left, top
 
 
@@ -144,7 +144,7 @@ def prepare_canvas(
     with Image.open(path) as image:
         image.load()
         if image.mode not in {"1", "L", "I", "I;16"}:
-            raise ValueError(f"SLM1 phase image must be single-channel grayscale: {path}")
+            raise ValueError(f"Zhongke Weixing phase image must be single-channel grayscale: {path}")
         transform = transform or ImageTransform()
         origin = canvas_origin(transform.output_size(image.size), monitor, offset_x, offset_y)
         with transform.apply_pil(image) as oriented:

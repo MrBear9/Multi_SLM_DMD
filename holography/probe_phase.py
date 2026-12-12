@@ -5,7 +5,8 @@ Requires NumPy only; importing this module never loads the training runtime.
 import math
 import numpy as np
 
-from .geometry_limits import probe_frequency, LIMIT
+from .geometry_limits import array_axes, check_array_sampling, probe_frequency, LIMIT
+from .lut import phase_to_gray
 
 
 def manual_fresnel_phase(config, period_px):
@@ -28,7 +29,6 @@ def manual_fresnel_phase(config, period_px):
     y,x=np.ogrid[:h,:w]
     cycles=-((x-(w-1)/2)**2+(y-(h-1)/2)**2)/period_px**2
     if getattr(config,config.mode+'_lut_source') == 'measured':
-        from .lut import phase_to_gray
         return phase_to_gray(cycles*2*np.pi,config,config.mode)
     gray=np.remainder(cycles,1)
     if config.gray_inverted:
@@ -77,10 +77,34 @@ def focus_phase(config, point):
             phase=np.pi*edge*edge*(3-2*edge)
         phase+=2*np.pi*(sx*point[0]+sy*point[1])/(wavelength*distance)
     if getattr(config,key+'_lut_source') == 'measured':
-        from .lut import phase_to_gray
         return phase_to_gray(phase,config,key)
     gray = np.remainder(phase/(2*np.pi),1)
     if config.gray_inverted:
         gray = 1-gray
     return np.uint8(np.rint(gray*255))
 
+
+def array_phase(config, xy=None):
+    """Generate the native-gray 9×9 focal array for one optical layer."""
+    if xy is None:
+        check_array_sampling(config)
+        xy = array_axes(config)
+    key = config.mode
+    pitch = getattr(config, key+'_pitch_um')
+    wave_z = config.wavelength_nm * getattr(config, key+'_distance_mm')
+    phases = []
+    for targets, count in zip(xy, config.shape(key)[::-1]):
+        coord = (np.arange(count)-(count-1)/2)*pitch
+        waves = np.exp(2j*np.pi*np.outer(targets, coord)/wave_z)
+        # Equalize nine diffraction orders on each axis before adding the focusing lens.
+        coeff = np.exp(1j*np.pi*np.arange(9)**2/9)
+        weights = np.ones(9)
+        for _ in range(24):
+            field = np.exp(1j*np.angle((weights*coeff) @ waves))
+            orders = waves.conj() @ field / count
+            magnitude = np.maximum(np.abs(orders), 1e-5)
+            weights *= (np.mean(magnitude)/magnitude)**.5
+            weights /= max(weights)
+            coeff = orders/magnitude
+        phases.append(np.angle((weights*coeff) @ waves) - np.pi*coord**2/wave_z)
+    return phase_to_gray(phases[0][None,:]+phases[1][:,None], config, key)

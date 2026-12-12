@@ -98,7 +98,8 @@ def validate_profile(profile, config, hardware=None, raw_shape=None):
         raise ValueError('局部标定通过，但完整目标边缘尚未验证通过，不能应用于全视野重建。')
     if profile.get('schema') == 2 and profile.get('local_validated') and profile.get('roi',{}).get('coverage',0)<.99999:
         raise ValueError('完整重建目标未被 CCD 覆盖，请调整相机端成像倍率或光路；目标尺寸未缩小。')
-    if profile.get('schema') not in (1,2) or profile.get('kind') != 'holography_geometry' or profile.get('validated') is not True:
+    registered = profile.get('kind') == 'target_registration' and profile.get('schema') == 1
+    if profile.get('schema') not in (1,2) or (not registered and profile.get('kind') != 'holography_geometry') or profile.get('validated') is not True:
         raise ValueError('几何标定未通过验证或文件格式无效。')
     if profile.get('signature') != signature(config):
         raise ValueError('几何标定与当前 SLM、距离、目标尺寸或成像设置不一致，请重新标定。')
@@ -115,6 +116,17 @@ def validate_profile(profile, config, hardware=None, raw_shape=None):
     info = roi_info(matrix, config, shape)
     if info['coverage'] < .99999:
         raise ValueError('目标 ROI 未被相机完整覆盖，请减小目标视野或调整光路后重新标定。')
+    if registered:
+        from .target_registration import score_slices
+        shape = profile.get('reference_shape', [])
+        border = profile.get('score_border_px')
+        if (len(shape)!=2 or any(type(n) is not int or n<=0 for n in shape)
+                or type(border) is not int or border<0
+                or profile.get('inliers',0)<40 or not .25<=profile.get('inlier_coverage',0)<=1
+                or not 0<=profile.get('median_error_px',float('inf'))<=config.geometry_tolerance):
+            raise ValueError('目标图配准质量或评分区域无效。')
+        score_slices(shape,border,(config.output_height,config.output_width))
+        return info
     errors = np.asarray(profile.get('validation_errors_px', []), float)
     if errors.size < 4 or not np.isfinite(errors).all() or errors.max() > config.geometry_tolerance:
         raise ValueError('独立验证点的误差超过当前允许值。')

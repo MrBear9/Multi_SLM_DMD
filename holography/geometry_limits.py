@@ -5,6 +5,50 @@ import numpy as np
 LIMIT = .48
 
 
+def alignment_probe_scale(config):
+    """Fit the common alignment array inside both SLMs' sampling limits."""
+    target = (config.target_width_um, config.target_height_um)
+    if any(not math.isfinite(extent) or extent <= 0 for extent in target):
+        raise ValueError('请设置有效的目标视野宽高。')
+    scale = 1.
+    for key in ('slm1', 'slm2'):
+        layer = config.alignment_layer(key)
+        pitch = getattr(layer, key+'_pitch_um')
+        wave_z = layer.wavelength_nm * getattr(layer, key+'_distance_mm')
+        if not math.isfinite(pitch) or pitch <= 0 or not math.isfinite(wave_z) or wave_z <= 0:
+            raise ValueError(f'请核对 {key.upper()} 的像元间距、传播距离和波长。')
+        for count, extent in zip(layer.shape(key)[::-1], target):
+            # Work just below the strict bandwidth check to avoid roundoff at its boundary.
+            max_extent = 2 * ((LIMIT - 1e-6) * wave_z / pitch - (count - 1) * pitch / 2)
+            if max_extent <= 0:
+                raise ValueError(f'{key.upper()} 的中心点也超过相位采样带宽，请核对传播距离或减小有效口径。')
+            scale = min(scale, max_extent / extent)
+    return scale
+
+
+def array_axes(config, shifted=False):
+    if config.mode not in ('slm1', 'slm2'):
+        raise ValueError('点阵标定请选择单片 SLM。')
+    extent = np.array([config.target_width_um, config.target_height_um])
+    positions = np.linspace(-.5, .5, 9)
+    # Unequal shifts in units of grid spacing distinguish all eight square symmetries.
+    if shifted:
+        return [(positions*.88 + offset/8)*size for size, offset in zip(extent, (.16, .38))]
+    return [positions*size for size in extent]
+
+
+def check_array_sampling(config):
+    xy = array_axes(config)
+    pitch = getattr(config, config.mode+'_pitch_um')
+    wave_z = config.wavelength_nm * getattr(config, config.mode+'_distance_mm')
+    for targets, count in zip(xy, config.shape(config.mode)[::-1]):
+        peak = ((count-1)*pitch/2 + max(abs(targets)))*pitch/wave_z
+        if peak >= LIMIT:
+            raise ValueError(f'点阵边缘相位超限：需要 {peak:.3f} 周期/像素，限值 {LIMIT:g}。请核对实际距离，或减小有效口径或目标尺寸。')
+        if .88*(targets[1]-targets[0]) < 2*wave_z/(count*pitch):
+            raise ValueError('相邻点过于接近，请增大目标尺寸或有效口径，使相机能分开 9×9 个点。')
+
+
 def target_edge_points(config):
     return np.array([[-.5,-.5],[0,-.5],[.5,-.5],[.5,0],
                      [.5,.5],[0,.5],[-.5,.5],[-.5,0]]) * [config.target_width_um,config.target_height_um]

@@ -162,7 +162,7 @@ class ZhongkeTimeoutSDK:
         with Image.open(path) as image:
             image.verify()
             if image.mode not in {"1", "L", "I", "I;16"}:
-                raise ValueError(f'SLM1 phase image must be single-channel grayscale: {path}')
+                raise ValueError(f'Zhongke Weixing phase image must be single-channel grayscale: {path}')
             canvas_origin(transform.output_size(image.size), monitor, offset_x, offset_y)
         output_path = path
         next_canvas = None
@@ -174,8 +174,8 @@ class ZhongkeTimeoutSDK:
                 canvas_directory = Path(self._canvas_directory.name)
                 if len(list(canvas_directory.iterdir())) >= self._MAX_CANVAS_FILES:
                     raise RuntimeError(
-                        "SLM1 SDK is keeping previous canvas files locked. "
-                        "Reconnect SLM1 before continuing playback."
+                        "Zhongke Weixing SDK is keeping previous canvas files locked. "
+                        "Reconnect the Zhongke Weixing SLM before continuing playback."
                     )
                 # TIFF preserves 16/32-bit samples; BMP preserves 1/8-bit samples.
                 suffix = ".bmp" if canvas.mode in {"1", "L"} else ".tiff"

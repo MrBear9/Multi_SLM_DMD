@@ -53,18 +53,29 @@ if missing_files:
 # Preserve vendor DLLs when UPX happens to be installed on the build machine.
 hardware_upx_exclude = sorted({Path(source).name for source, _ in hardware_binaries})
 
+# Ship the external worker as editable source under the bundle's lib/tools.
+# DATA entries are copied verbatim and do not pull training dependencies into PYZ.
+holography_dir = tools_dir / 'holography'
+holography_data = [
+    (str(source), 'tools/holography')
+    for source in sorted(holography_dir.glob('*.py'))
+    if not source.name.startswith('test_') and not source.stem.endswith('_regressions')
+]
+holography_data.extend((str(holography_dir / name), 'tools/holography')
+                       for name in ('requirements.txt', 'README.md'))
+
 a = Analysis(
     [str(tools_dir / 'apps' / 'optical_control.py')],
     pathex=[str(tools_dir.parent)],
     binaries=hardware_binaries,
     datas=[
+        *holography_data,
         (str(tools_dir / 'ui' / 'MainWindow.ui'), 'tools/ui'),
         (str(tools_dir / 'ui' / 'HolographyWindow.ui'), 'tools/ui'),
         (str(tools_dir / 'ui' / 'HolographyLut.ui'), 'tools/ui'),
         (str(tools_dir / 'ui' / 'GeometryPointSelection.ui'), 'tools/ui'),
         (str(tools_dir / 'ui' / 'HolographyHelp.ui'), 'tools/ui'),
         (str(tools_dir / 'ui' / 'holography_help.html'), 'tools/ui'),
-        (str(tools_dir / 'calibration_config.json'), 'tools'),
         # Runtime Qt window/taskbar icon; EXE icon alone does not set this.
         (str(icon_file), 'tools/ui'),
     ],
@@ -79,10 +90,10 @@ a = Analysis(
         'torchaudio',
         'models',
         'yaml',
-        'tools.calibration.train',
-        'tools.calibration.model',
-        'tools.calibration.resampling',
+        'tools.calibration',
         'tools.holography.worker',
+        'tools.holography.alignment',
+        'tools.holography.dot_array',
         'tools.holography.optics',
         'tools.holography.initialization',
     ],

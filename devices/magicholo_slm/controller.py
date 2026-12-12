@@ -89,7 +89,7 @@ def canvas_origin(
     left = (display.width - image_size[0]) // 2 + offset_x
     top = (display.height - image_size[1]) // 2 + offset_y
     if min(image_size) <= 0 or image_size[0] > display.width or image_size[1] > display.height:
-        raise ValueError("The SLM2 phase image size exceeds the display.")
+        raise ValueError("The MagicHolo phase image size exceeds the display.")
     return left, top
 
 def prepare_canvas(
@@ -106,7 +106,7 @@ def prepare_canvas(
         transform = transform or ImageTransform()
         width, height = transform.output_size(image.size)
         if width > display.width or height > display.height:
-            raise ValueError('The transformed SLM2 image size exceeds the display.')
+            raise ValueError('The transformed MagicHolo image size exceeds the display.')
         with transform.apply_pil(image, fill=background) as oriented:
             with Image.new("L", (display.width, display.height), color=background) as canvas:
                 # PIL clips at the panel boundary and leaves exposed pixels at
@@ -151,7 +151,7 @@ def select_display(displays: list[SDKDisplay], requested: int | None) -> SDKDisp
         return candidates[0]
     if len(candidates) > 1:
         raise RuntimeError(
-            "SLM2 自动选择存在多个候选，请按设备枚举结果指定 SDK display ID（不是 Windows monitor 编号）："
+            "MagicHolo SLM 自动选择存在多个候选，请按设备枚举结果指定 SDK display ID（不是 Windows monitor 编号）："
             + '; '.join(f'SDK ID {d.index}: {d.name} @ ({d.left}, {d.top})' for d in candidates)
         )
     raise RuntimeError(

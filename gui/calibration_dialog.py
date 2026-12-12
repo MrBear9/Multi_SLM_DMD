@@ -7,12 +7,13 @@ from PyQt5 import QtCore, QtWidgets
 
 from ..calibration.config import CalibrationConfig, MAX_GRID_SIZE, write_json
 from ..calibration.bundle import load_bundle, TRAINING_FIELDS
+from .experiment_window import ExperimentWindow
 
 GRID_INPUTS = {'dmd_width', 'dmd_height', 'dmd_pitch_um', 'slm1_grid_size', 'slm2_grid_size',
                'slm1_sampling_um', 'slm2_sampling_um'}
 
 
-class CalibrationDialog(QtWidgets.QDialog):
+class CalibrationDialog(ExperimentWindow):
     def __init__(self, controller):
         super().__init__(controller.window)
         self.controller = controller

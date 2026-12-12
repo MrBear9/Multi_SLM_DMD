@@ -1,7 +1,7 @@
 """Standalone differentiable optics. Imported ONLY by the external Python worker.
 
 No dependency on the parent project or neural-holography source. All lengths
-are physical, and both SLMs share one computational coordinate grid. A second
+are physical. Layer-specific grids exchange the propagated complex field. A second
 SLM multiplies the propagated complex field, never a new illumination field.
 """
 import math
@@ -38,16 +38,47 @@ class ASM(nn.Module):
         return result[..., top:top+height, left:left+width]
 
 
+def plane_coordinates(shape, pitch):
+    axes = [(torch.arange(n) - (n - 1) / 2) * pitch for n in shape]
+    yy, xx = torch.meshgrid(*axes, indexing='ij')
+    return torch.stack((xx, yy), -1)[None]
+
+
+class FieldTransfer(nn.Module):
+    """Centred physical resampling, including the destination Nyquist cutoff."""
+    def __init__(self, source_shape, source_pitch, target_xy, target_pitch):
+        super().__init__()
+        self.source_shape = source_shape
+        h, w = source_shape
+        self.register_buffer('grid', target_xy / torch.tensor([w*source_pitch/2, h*source_pitch/2]))
+        cutoff = None
+        if target_pitch > source_pitch:
+            fy = torch.fft.fftfreq(h, d=source_pitch)
+            fx = torch.fft.fftfreq(w, d=source_pitch)
+            cutoff = (fy[:, None].abs() <= .5/target_pitch) & (fx.abs() <= .5/target_pitch)
+        self.register_buffer('cutoff', cutoff)
+
+    def forward(self, field):
+        if self.cutoff is not None:
+            field = torch.fft.ifft2(torch.fft.fft2(field) * self.cutoff)
+        grid = self.grid.expand(field.shape[0], -1, -1, -1)
+        return torch.complex(F.grid_sample(field.real, grid, align_corners=False),
+                             F.grid_sample(field.imag, grid, align_corners=False))
+
+    def adjoint(self, field):
+        # GS needs the transpose of this linear interpolation and filter.
+        with torch.enable_grad():
+            src = field.new_zeros((*field.shape[:-2], *self.source_shape), requires_grad=True)
+            return torch.autograd.grad(self(src), src, grad_outputs=field)[0]
+
+
 class OpticalModel(nn.Module):
     def __init__(self, config):
         super().__init__()
         self.config = config
-        height, width = config.grid_shape
-        pitch = config.sampling_um
-        axis_y = (torch.arange(height) - (height - 1) / 2) * pitch
-        axis_x = (torch.arange(width) - (width - 1) / 2) * pitch
-        yy, xx = torch.meshgrid(axis_y, axis_x, indexing='ij')
-        self.register_buffer('xy', torch.stack((xx, yy), -1)[None])
+        self.shapes = (config.grid_report()['shapes'] if config.uses_layer_grids
+                       else {k: config.grid_shape for k in config.active_slms})
+        self.transfer = None
         # Smooth positive illumination, anchored to mean amplitude one.
         self.source_log = nn.Parameter(torch.zeros(1, 1, 8, 8))
         self.source_phase = nn.Parameter(torch.zeros(1, 1, 8, 8))
@@ -66,9 +97,14 @@ class OpticalModel(nn.Module):
         self.background_incoherent = nn.Parameter(torch.tensor(-12.))
         propagators = {}
         for key in config.active_slms:
+            shape = self.shapes[key]
+            pitch = config.propagation_pitch(key)
+            xy = plane_coordinates(shape, pitch)
+            if key == 'slm2' and config.uses_layer_grids and pitch != config.propagation_pitch('slm1'):
+                self.transfer = FieldTransfer(self.shapes['slm1'], config.propagation_pitch('slm1'), xy, pitch)
             h, w = config.shape(key)
             p = getattr(config, key + '_pitch_um')
-            grid = self.xy / torch.tensor([w * p / 2, h * p / 2])
+            grid = xy / torch.tensor([w * p / 2, h * p / 2])
             self.register_buffer(key + '_grid', grid)
             x, y = grid[0, ..., 0], grid[0, ..., 1]
             aperture = ((x.abs() <= 1) & (y.abs() <= 1)).float()[None, None]
@@ -81,7 +117,10 @@ class OpticalModel(nn.Module):
             self.register_buffer(key + '_basis', basis)
             distance = (config.inter_slm_mm if key == 'slm1' and config.mode == 'dual'
                         else getattr(config, key + '_distance_mm'))
-            propagators[key] = ASM(config.grid_shape, pitch, config.wavelength_nm, distance)
+            propagators[key] = ASM(shape, pitch, config.wavelength_nm, distance)
+        # Target sampling and GS use the final propagation plane.
+        self.register_buffer('xy', xy)
+        height, width = shape
         self.propagators = nn.ModuleDict(propagators)
         ox = (torch.arange(config.output_width) + .5) / config.output_width * config.target_width_um - config.target_width_um / 2
         oy = (torch.arange(config.output_height) + .5) / config.output_height * config.target_height_um - config.target_height_um / 2
@@ -121,23 +160,26 @@ class OpticalModel(nn.Module):
         zero = self.phase(phase.new_zeros(()), key)
         phasor = torch.exp(1j*(phase-zero))
         grid = getattr(self, key + '_grid')
-        real = F.grid_sample(phasor.real-1, grid, mode='bilinear', align_corners=False) + 1
-        imag = F.grid_sample(phasor.imag, grid, mode='bilinear', align_corners=False)
+        mode = 'nearest' if self.config.uses_layer_grids else 'bilinear'
+        real = F.grid_sample(phasor.real-1, grid, mode=mode, align_corners=False) + 1
+        imag = F.grid_sample(phasor.imag, grid, mode=mode, align_corners=False)
         aberration = (self.aberrations[key][:, None, None] * getattr(self, key+'_basis')).sum(0)
         return torch.complex(real, imag) * torch.exp(1j*aberration*getattr(self,key+'_aperture'))
 
     def propagated_field(self, gray_maps, return_incident=False):
-        amp = torch.exp(F.interpolate(self.source_log.clamp(-2, 2), size=self.config.grid_shape,
-                                      mode='bilinear', align_corners=False))
         first = self.config.active_slms[0]
+        amp = torch.exp(F.interpolate(self.source_log.clamp(-2, 2), size=self.shapes[first],
+                                      mode='bilinear', align_corners=False))
         mask = getattr(self, first + '_aperture')
         amp = amp / ((amp*mask).sum() / mask.sum()).clamp_min(1e-8)
-        source_phase = F.interpolate(self.source_phase, size=self.config.grid_shape,
+        source_phase = F.interpolate(self.source_phase, size=self.shapes[first],
                                      mode='bilinear', align_corners=False)
         source_phase = source_phase - (source_phase*mask).sum()/mask.sum()
         field = torch.polar(amp*mask, source_phase)
         incident = {}
         for key in self.config.active_slms:
+            if key == 'slm2' and self.transfer is not None:
+                field = self.transfer(field)
             if return_incident:
                 incident[key] = field
             field = field * self.transmission(gray_maps[key], key)
@@ -147,8 +189,8 @@ class OpticalModel(nn.Module):
     def forward(self, gray_maps):
         field = self.propagated_field(gray_maps)
         if self.config.model_background:
-            real=F.interpolate(self.background_real,size=self.config.grid_shape,mode='bilinear',align_corners=False)
-            imag=F.interpolate(self.background_imag,size=self.config.grid_shape,mode='bilinear',align_corners=False)
+            real=F.interpolate(self.background_real,size=field.shape[-2:],mode='bilinear',align_corners=False)
+            imag=F.interpolate(self.background_imag,size=field.shape[-2:],mode='bilinear',align_corners=False)
             field=field+torch.complex(real,imag)
         intensity=F.grid_sample(field.abs().square(), self.output_grid, mode='bilinear', align_corners=False)
         if self.config.model_background:

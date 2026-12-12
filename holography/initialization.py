@@ -62,8 +62,9 @@ def initialize_controls(model, target, emit=None):
         y = (torch.arange(h, device=target.device)-(h-1)/2)*p
         x = (torch.arange(w, device=target.device)-(w-1)/2)*p
         yy, xx = torch.meshgrid(y, x, indexing='ij')
-        native_grids[key] = torch.stack((xx/(config.grid_width*config.sampling_um/2),
-                                        yy/(config.grid_height*config.sampling_um/2)), -1)[None]
+        gh, gw = model.shapes[key]
+        pitch = config.propagation_pitch(key)
+        native_grids[key] = torch.stack((xx/(gw*pitch/2), yy/(gh*pitch/2)), -1)[None]
 
     for iteration in range(config.gs_iterations):
         maps = native()
@@ -90,6 +91,8 @@ def initialize_controls(model, target, emit=None):
             controls[key] = torch.where(strength > 1e-16, proposal, controls[key])
             maps[key] = model.native_gray(controls[key], key)
             back = back * model.transmission(maps[key], key).conj()
+            if key == 'slm2' and model.transfer is not None:
+                back = model.transfer.adjoint(back)
         loss = float(amplitude_loss(model(native()), target))
         if not math.isfinite(loss):
             raise ValueError('GS 初始化出现非有限误差，请检查光路和采样参数。')

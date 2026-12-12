@@ -65,32 +65,32 @@ class DisplayAdapter:
             if demo:
                 size = (1920, 1080)
                 self.geometry = ((0, 1920, 3840)[('dmd', 'slm1', 'slm2').index(key)], 0, *size)
-                self.display = magic.SDKDisplay(0, 'DEMO', *self.geometry, False) if key == 'slm2' else zkwx.Monitor(0, *self.geometry, False)
+                self.display = magic.SDKDisplay(0, 'DEMO', *self.geometry, False) if key == 'slm1' else zkwx.Monitor(0, *self.geometry, False)
             elif key == 'dmd':
                 monitors = zkwx.enumerate_monitors()
                 index = settings['dmdMonitorSpinBox']
                 self.display = next((monitor for monitor in monitors if monitor.index == index), None)
                 if self.display is None:
                     raise ValueError(f'DMD 显示器 {index} 不存在。')
-            elif key == 'slm1':
+            elif key == 'slm2':
                 self.display = zkwx_images.select_monitor(zkwx.enumerate_monitors(),
-                    None if settings['slm1MonitorSpinBox'] == -1 else settings['slm1MonitorSpinBox'],
+                    None if settings['slm2MonitorSpinBox'] == -1 else settings['slm2MonitorSpinBox'],
                     occupied=occupied)
-                self.sdk = zkwx.ZhongkeTimeoutSDK(input_path(settings['slm1SdkPathEdit']))
+                self.sdk = zkwx.ZhongkeTimeoutSDK(input_path(settings['slm2SdkPathEdit']))
             else:
-                self.sdk = magic.HDSLM8BitSDK(input_path(settings['slm2SdkPathEdit']))
+                self.sdk = magic.HDSLM8BitSDK(input_path(settings['slm1SdkPathEdit']))
                 self.display = magic_images.select_display(self.sdk.list_displays(),
-                    None if settings['slm2DisplaySpinBox'] == -1 else settings['slm2DisplaySpinBox'])
+                    None if settings['slm1DisplaySpinBox'] == -1 else settings['slm1DisplaySpinBox'])
             self.geometry = (self.display.left, self.display.top, self.display.width, self.display.height)
             if not paths:
                 return  # Connection and zero-grey initialization need no user images.
-            if key == 'slm2':
+            if key == 'slm1':
                 size = magic_images.validate_images(paths, self.display, transform)
-                magic_images.canvas_origin(size, self.display, settings['slm2OffsetXSpinBox'], settings['slm2OffsetYSpinBox'])
-            elif key == 'slm1':
+                magic_images.canvas_origin(size, self.display, settings['slm1OffsetXSpinBox'], settings['slm1OffsetYSpinBox'])
+            elif key == 'slm2':
                 size = zkwx_images.validate_images(paths, self.display, transform)
                 zkwx_images.canvas_origin(size, self.display,
-                    settings.get('slm1OffsetXSpinBox', 0), settings.get('slm1OffsetYSpinBox', 0))
+                    settings.get('slm2OffsetXSpinBox', 0), settings.get('slm2OffsetYSpinBox', 0))
             else:
                 for path in paths:
                     with Image.open(path) as image:
@@ -108,30 +108,30 @@ class DisplayAdapter:
             return
         if self.key == 'dmd':
             self.output = DmdOutput(self.geometry, self.settings['dmdShowCursorCheckBox'])
-        elif self.key == 'slm1':
+        elif self.key == 'slm2':
             self.sdk.open()
         else:
             self.sdk.open(self.display.index)
 
     def show(self, path, settings, *, calibration=False):
         transform = ImageTransform.from_settings(settings, self.key)
-        if self.key == 'slm2':
+        if self.key == 'slm1':
             with Image.open(path) as image:
                 if not calibration:
                     self._slm_source_size(image.size, path)
                 origin = magic_images.canvas_origin(transform.output_size(image.size), self.display,
-                    settings['slm2OffsetXSpinBox'], settings['slm2OffsetYSpinBox'])
+                    settings['slm1OffsetXSpinBox'], settings['slm1OffsetYSpinBox'])
             data = magic_images.prepare_canvas(path, self.display, origin,
-                                               settings['slm2BackgroundSpinBox'], transform)
+                                               settings['slm1BackgroundSpinBox'], transform)
             if not self.demo:
                 self.sdk.show_8bit(self.display.index, self.display.width, self.display.height, data)
-        elif self.key == 'slm1':
-            offset_x = settings.get('slm1OffsetXSpinBox', 0)
-            offset_y = settings.get('slm1OffsetYSpinBox', 0)
+        elif self.key == 'slm2':
+            offset_x = settings.get('slm2OffsetXSpinBox', 0)
+            offset_y = settings.get('slm2OffsetYSpinBox', 0)
             with Image.open(path) as image:
                 image.verify()
                 if image.mode not in {'1', 'L', 'I', 'I;16'}:
-                    raise ValueError(f'SLM1 phase image must be single-channel grayscale: {path}')
+                    raise ValueError(f'SLM2 phase image must be single-channel grayscale: {path}')
                 if not calibration:
                     self._slm_source_size(image.size, path)
                 zkwx_images.canvas_origin(transform.output_size(image.size), self.display, offset_x, offset_y)
@@ -163,7 +163,7 @@ class DisplayAdapter:
             raise ValueError(f'SLM 相位图 {path.name} 尺寸已变化；同一序列必须保持原始尺寸一致。')
 
     def blank(self):
-        if not self.demo and self.key == 'slm1' and self.sdk is not None:
+        if not self.demo and self.key == 'slm2' and self.sdk is not None:
             self.sdk.dll.Timeout_ShowWindow(False)
 
     def close(self):
