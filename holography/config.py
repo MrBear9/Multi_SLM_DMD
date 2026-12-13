@@ -373,7 +373,7 @@ class HolographyConfig:
                 raise ValueError(f'{name} 需要在 {low}～{high} 之间。')
         if self.operation=='feedback' and (self.feedback_every!=1 or self.feedback_min_lr>self.learning_rate):
             raise ValueError('回环必须逐步实拍；最小步长不能大于初始学习率。')
-        if self.mode not in ('slm1', 'slm2', 'dual') or self.operation not in ('generate', 'feedback', 'calibrate', 'geometry','registration','alignment'):
+        if self.mode not in ('slm1', 'slm2', 'dual') or self.operation not in ('generate', 'feedback', 'calibrate', 'geometry','registration','alignment','array_test'):
             raise ValueError('未知全息模式或操作。')
         for name, choices in {
             'initialization': ('random', 'gs'),
@@ -472,7 +472,7 @@ class HolographyConfig:
             raise ValueError('请先载入并应用通过验证的几何标定。')
         if self.live and self.operation not in ('geometry','registration','alignment') and not self.mapping_confirmed:
             raise ValueError('请确认相机坐标映射、线性输出、固定曝光及黑白电平。')
-        if self.operation not in ('calibrate', 'geometry', 'alignment') and self.target_kind == 'file' and not self.target:
+        if self.operation not in ('calibrate', 'geometry', 'alignment', 'array_test') and self.target_kind == 'file' and not self.target:
             raise ValueError('请选择目标强度图。')
         return self
 

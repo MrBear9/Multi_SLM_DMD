@@ -90,6 +90,28 @@ class HolographyController(QtCore.QObject):
             return replace(config, mode='dual').resolve_target_size().alignment_probe(key)
         return replace(config,mode=key,geometry_probe=probe)
 
+    def array_test_config(self, key, probe):
+        """Single-panel propagation using the exact alignment probe geometry."""
+        settings = self.ensure_dialog().values()
+        pitch = (settings.propagation_pitch(key) if key in settings.active_slms
+                 else getattr(settings, key+'_pitch_um'))
+        h, w = probe.shape(key)
+        layer = {key+'_width': w, key+'_height': h, key+'_controls_width': w,
+                 key+'_controls_height': h, key+'_pitch_um': getattr(probe, key+'_pitch_um'),
+                 key+'_distance_mm': getattr(probe, key+'_distance_mm')}
+        measured = getattr(probe, key+'_lut_source') == 'measured'
+        layer[key+'_lut_source'] = 'measured' if measured else 'ideal'
+        grid_h, grid_w = settings.grid_shape
+        if settings.uses_layer_grids:
+            grid_h, grid_w = settings.resolve_target_size().grid_report()['shapes'][key]
+        return HolographyConfig(mode=key, operation='array_test', wavelength_nm=probe.wavelength_nm,
+            target_width_um=probe.target_width_um, target_height_um=probe.target_height_um,
+            gray_inverted=probe.gray_inverted, lut_profiles={key:probe.lut_profiles.get(key)} if measured else {},
+            sampling_um=pitch, grid_width=grid_w, grid_height=grid_h,
+            grid_margin=settings.grid_margin, grid_limit=settings.grid_limit,
+            auto_grid_size=settings.auto_grid_size, steps=settings.steps, learning_rate=settings.learning_rate,
+            **layer)
+
     def open(self):
         self.ensure_dialog().present()
 

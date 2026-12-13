@@ -31,7 +31,11 @@ def run(job, rpc=None):
     import numpy as np
     from PIL import Image
 
-    config = HolographyConfig.from_dict(job['config']).validate()
+    config = HolographyConfig.from_dict(job['config'])
+    if config.operation == 'array_test':
+        from .optimized_array import optimize_array
+        return optimize_array(config, Path(job['output']), emit)
+    config.validate()
     if config.geometry_profile.get('target_plane_assumption'):
         emit('log',message='警告：本次使用棋盘格映射，假设 SLM 面与目标平面 1:1 对应；绝对重建尺度及完整边缘尚未独立验证。')
     root = Path(job['output']).resolve()

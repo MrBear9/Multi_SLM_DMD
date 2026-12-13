@@ -1,5 +1,8 @@
 """Replace desktop display inputs without reconnecting; explicit test patterns."""
+from dataclasses import asdict
 from functools import partial
+import hashlib
+import json
 from pathlib import Path
 import tempfile
 from uuid import uuid4
@@ -13,7 +16,8 @@ from ..devices.zkwx_slm import controller as images
 HOLOGRAPHY_PATTERNS = {'聚焦 / 菲涅尔': 'focus', '圆形相位区': 'disk', '轴锥': 'axicon'}
 MANUAL_FRESNEL = '菲涅尔（手动周期）'
 CALIBRATION_CHECKERBOARD = '中心棋盘格（标定）'
-ALIGNMENT_ARRAY = '9×9 聚焦点阵（完整光路对准）'
+ALIGNMENT_ARRAY = '9×9 聚焦点阵（直接计算）'
+OPTIMIZED_ARRAY = '9×9 聚焦点阵（全息优化）'
 
 
 class LiveInputs:
@@ -25,6 +29,8 @@ class LiveInputs:
         self.remembered_tests = {}
         self.initial_black = set()
         self.manual_periods = {}
+        self.array_cache = {}
+        self.array_job = None
         for key in ('dmd', 'slm1', 'slm2'):
             getattr(window, key + 'ImportImagesButton').clicked.connect(partial(self.choose_inputs, key))
             getattr(window, key + 'TestPatternButton').clicked.connect(partial(self.choose_test, key))
@@ -244,6 +250,9 @@ class LiveInputs:
             array_action = menu.addAction(ALIGNMENT_ARRAY)
             array_action.setToolTip('使用完整光路对准的参数，只向当前 SLM 加载点阵相位。')
             actions[array_action] = ALIGNMENT_ARRAY
+            optimized = menu.addAction(OPTIMIZED_ARRAY)
+            optimized.setToolTip('用直接版灰度相位作初值，在相同的 81 个位置优化。首次生成后可反复切换。')
+            actions[optimized] = OPTIMIZED_ARRAY
             for name in HOLOGRAPHY_PATTERNS:
                 action=menu.addAction(name)
                 action.setToolTip('读取全息标定当前参数，生成目标中心的探测相位；按有效尺寸及当前偏移显示。')
@@ -287,20 +296,28 @@ class LiveInputs:
         w = self.window
         if key not in w.devices or self.network(key):
             raise ValueError('请先连接普通显示器 DMD 或 SLM。')
-        self.pause_inputs(self.group(key))
         if self.directory is None:
             self.directory = tempfile.TemporaryDirectory(prefix='optical_test_')
         display = w.devices[key].display
         path = Path(self.directory.name) / f'{key}_{uuid4().hex}.bmp'
         description=name
-        if name in HOLOGRAPHY_PATTERNS or name in (MANUAL_FRESNEL,CALIBRATION_CHECKERBOARD,ALIGNMENT_ARRAY):
+        if name in HOLOGRAPHY_PATTERNS or name in (MANUAL_FRESNEL,CALIBRATION_CHECKERBOARD,ALIGNMENT_ARRAY,OPTIMIZED_ARRAY):
             from ..holography.probe_phase import array_phase, focus_phase, manual_fresnel_phase
-            probe = 'alignment_array' if name == ALIGNMENT_ARRAY else HOLOGRAPHY_PATTERNS.get(name,'focus')
+            probe = 'alignment_array' if name in (ALIGNMENT_ARRAY,OPTIMIZED_ARRAY) else HOLOGRAPHY_PATTERNS.get(name,'focus')
             config=w.holography.phase_test_config(key,probe)
             h,width=config.shape(key)
             if width>display.width or h>display.height:
                 raise ValueError(f'{key.upper()} 全息有效区域超出当前面板，请在全息参数中调整。')
-            if name == ALIGNMENT_ARRAY:
+            if name == OPTIMIZED_ARRAY:
+                result = self.optimized_array_path(key, config)
+                if result is None:
+                    return
+                with Image.open(result) as ready:
+                    if ready.mode != 'L' or ready.size != (width,h):
+                        raise ValueError('优化点阵输出的尺寸或灰度格式不匹配。')
+                    image = ready.copy()
+                description = f'{name} · 跨度 {config.target_width_um:.0f} × {config.target_height_um:.0f} μm'
+            elif name == ALIGNMENT_ARRAY:
                 image = Image.fromarray(array_phase(config))
                 description = f'{name} · 跨度 {config.target_width_um:.0f} × {config.target_height_um:.0f} μm'
             elif name==CALIBRATION_CHECKERBOARD:
@@ -326,6 +343,7 @@ class LiveInputs:
                         draw.rectangle((x, y, x + 63, y + 63), fill=255)
         image.save(path)
         image.close()
+        self.pause_inputs(self.group(key))
         values = self.test_values(key, read_values(w), name)
         prepared = w.prepare_frame(key, 0, values, path=path)
         w.devices[key].show(path, values, calibration=True)
@@ -339,10 +357,54 @@ class LiveInputs:
             '未加载输入图像 · 全屏零灰度' if initialize else f'测试图案：{description} · 未触发采集')
         w.update_actions()
 
+    def optimized_array_path(self, key, probe):
+        from .array_optimization import ArrayOptimizationDialog
+        from ..holography.probe_phase import array_phase
+        w = self.window
+        settings = w.holography.array_test_config(key, probe)
+        data = asdict(settings)
+        digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+        if digest in self.array_cache:
+            return self.array_cache[digest]
+        if self.array_job is not None:
+            if self.array_job.process.state() != QtCore.QProcess.NotRunning:
+                self.array_job.raise_()
+                self.array_job.activateWindow()
+                w.statusBar().showMessage('已有点阵正在优化。可等待完成，或取消后生成另一组。', 6000)
+                return None
+            self.array_job.close()
+        ui = w.holography.ensure_dialog()
+        python = Path(ui.pythonPath.text().strip()).resolve()
+        worker = Path(ui.workerPath.text().strip()).resolve()
+        if not python.is_file() or not worker.is_file():
+            raise ValueError('请在全息窗口「文件与环境」选择外部 Python 和 worker.py。')
+        seed = array_phase(probe)
+        root = Path(self.directory.name)/uuid4().hex
+        root.mkdir()
+        Image.fromarray(seed).save(root/'direct.png')
+        (root/'job.json').write_text(json.dumps({'config':data, 'output':str(root)}), encoding='utf-8')
+        dialog = ArrayOptimizationDialog(w, key, root)
+        self.array_job = dialog
+        def load_ready():
+            dialog.accept()
+            current = w.holography.phase_test_config(key, 'alignment_array')
+            if asdict(w.holography.array_test_config(key, current)) != data:
+                w.statusBar().showMessage('点阵参数已更改，请重新选择优化版以生成当前参数的相位。', 8000)
+                return
+            self.show_test(key, OPTIMIZED_ARRAY)
+        def closed():
+            self.array_job = None
+            dialog.deleteLater()
+        dialog.ready.connect(lambda: self.array_cache.update({digest:root/'optimized.png'}))
+        dialog.load_requested.connect(lambda: w.guard(load_ready))
+        dialog.finished.connect(closed)
+        dialog.start(python, worker)
+        return None
+
     @staticmethod
     def test_values(key, values, name):
         values = dict(values)
-        if key == 'slm1' and name.startswith(ALIGNMENT_ARRAY):
+        if key == 'slm1' and name.startswith((ALIGNMENT_ARRAY,OPTIMIZED_ARRAY)):
             values['slm1BackgroundSpinBox'] = 0
         if name == '全黑':
             values.update({key + 'RotationSpinBox': 0.0, key + 'HorizontalFlipCheckBox': False,
@@ -394,6 +456,9 @@ class LiveInputs:
             getattr(w, key + 'TestPatternButton').setEnabled(available and ordinary and key in w.devices)
 
     def close(self):
+        if self.array_job is not None:
+            self.array_job.reject()
+        self.array_cache.clear()
         if self.directory is not None:
             self.directory.cleanup()
             self.directory = None
