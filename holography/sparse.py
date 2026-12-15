@@ -2,7 +2,7 @@
 from dataclasses import replace
 import numpy as np
 
-from .geometry_limits import LIMIT
+from .geometry_limits import LIMIT, array_axes, check_array_sampling
 from .lut import phase_to_gray
 
 
@@ -43,32 +43,56 @@ def points(c, shifted=False):
 
 
 def full_probe(config):
-    return prepare_probe(config, full_panel=True)
+    return prepare_probe(replace(config, array_mode='full'), shifted=True)
 
 
-def prepare_probe(config, *, full_panel):
-    """Alignment translates the scanned aperture. Geometry uses the full panel."""
+def prepare_probe(config, shifted=False):
+    """Resolve one physical layout without changing the task's active aperture."""
     key = config.mode
     if key not in ('slm1', 'slm2'):
         raise ValueError('请选择单片 SLM。')
-    height, width = (1080, 1920) if full_panel else config.shape(key)
+    if config.array_mode not in ('direct', 'optimized', 'split', 'full'):
+        raise ValueError('未知点阵生成方式。')
+    height, width = config.array_shape(key)
+    if config.array_mode == 'split' and config.shape(key) == (height, width):
+        raise ValueError('有效区已占满面板，没有可优化的外围。')
+    if config.array_count == 81:
+        check_array_sampling(config)
     sizes = {key+'_'+prefix+axis: size for prefix in ('', 'controls_')
              for axis, size in [('width', width), ('height', height)]}
+    pitch = getattr(config, key+'_pitch_um')
     c = replace(config, **sizes, operation='array_test', sizing_mode='manual',
                 geometry_profile={}, magnification_source='manual', auto_grid_size=True,
-                sampling_um=min(config.sampling_um, getattr(config, key+'_pitch_um')))
-    pitch = getattr(c, key+'_pitch_um')
-    # An inherited fine sampling grid can exceed the FFT budget on SLM2.
-    # Native sampling preserves the actual panel pixels without changing z.
+                sampling_um=min(config.sampling_um, pitch))
     if not c.grid_report()['fits']:
         c.sampling_um = pitch
-    aperture = usable_aperture(c)
-    wz = c.wavelength_nm * getattr(c, key+'_distance_mm')
-    p = points(c, shifted=full_panel)
-    delta = (p[:, None]-p)/np.maximum(2*wz/aperture, 3*c.sampling_um)
-    if np.min(np.abs(delta).max(2)+np.eye(len(p))*10) < 1:
-        raise ValueError('点间距过小，请增大跨度或改用 25 点。')
-    return c.fit_grid().validate()
+    if c.array_count != 81:
+        # For a frozen core, spot spacing and target widths follow the core pupil.
+        aperture = usable_aperture(config if c.array_mode == 'split' else c)
+        wz = c.wavelength_nm * getattr(c, key+'_distance_mm')
+        p = points(c, shifted)
+        delta = (p[:, None]-p)/np.maximum(2*wz/aperture, 3*c.sampling_um)
+        if np.min(np.abs(delta).max(2)+np.eye(len(p))*10) < 1:
+            raise ValueError('点间距过小，请增大跨度或改用 25 点。')
+    return c if c.array_mode == 'direct' else c.fit_grid().validate()
+
+
+def direct_phase(config, shifted=False):
+    """Same quantized seed for a direct display, optimization and verification."""
+    if config.array_count == 81:
+        from .probe_phase import array_phase
+        return array_phase(config, array_axes(config, shifted))
+    return seed_phase(config, points(config, shifted))
+
+
+def generate_array(config, folder=None, emit=None, shifted=False):
+    """Return a native 8-bit phase without importing torch for direct probes."""
+    if config.array_mode == 'direct':
+        return direct_phase(prepare_probe(config, shifted), shifted)
+    from .optimized_array import optimize_array
+    folder.mkdir(parents=True, exist_ok=True)
+    _, phase = optimize_array(config, folder, emit, shifted)
+    return phase
 
 
 def usable_aperture(c):
@@ -93,12 +117,12 @@ def seed_phase(c, p):
     ex = np.exp(2j*np.pi*np.outer(p[:, 0], x)/wz + 1j*phase[:, None])
     ey = np.exp(2j*np.pi*np.outer(y, p[:, 1])/wz)
     # A pixel contributes only to foci within its local sampling bandwidth.
-    # Taper the pupil boundary, then seed unused pixels with a phase grating.
+    # Leave unused pixels at constant phase; do not inject another grating.
     reach = LIMIT*wz/pitch
     taper = max(pitch, .04*reach)
     ex *= np.clip((reach-np.abs(x-p[:, 0, None]))/taper, 0, 1)
     ey *= np.clip((reach-np.abs(y[:, None]-p[:, 1]))/taper, 0, 1)
     field = ey @ ex
     lens = np.pi/wz*(x**2 + y[:, None]**2)
-    phase = np.where(np.abs(field) > 1e-10, np.angle(field)-lens, np.pi*x/(2*pitch))
+    phase = np.where(np.abs(field) > 1e-10, np.angle(field)-lens, 0.)
     return phase_to_gray(phase, c, key)

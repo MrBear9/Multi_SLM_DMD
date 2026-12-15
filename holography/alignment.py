@@ -7,7 +7,8 @@ import numpy as np
 from PIL import Image
 
 from .dot_array import detect, orientations
-from .probe_phase import array_phase
+from .sparse import generate_array
+from .geometry_exposure import lock_array_exposure, verify_locked_exposure
 from .diagnostics import save_capture_preview
 from .illumination_scan import scan_layer
 
@@ -82,27 +83,23 @@ def run_alignment(job, config, rpc, emit):
     sparse = config.array_count != 81
     probes_by_layer = {key: config.alignment_probe(key) for key in LAYERS}
     phases = {}
-    progress_start = 20 if sparse else 0
+    progress_start = 0 if config.array_mode == 'direct' else 20
     for index, (key, c) in enumerate(probes_by_layer.items()):
-        if sparse:
-            from .optimized_array import optimize_array
-            folder = patterns/key
-            folder.mkdir(exist_ok=True)
-            def progress(event, **data):
-                if event == 'progress':
-                    emit('progress', value=10*index+data['value']//10,
-                         message=f'{key.upper()} {config.array_count} 点 · '+data['message'])
-            # Generate once. Trial translations and verification must use the
-            # identical native phase on the same aperture as the coarse scan.
-            optimize_array(c, folder, progress)
-            phases[key] = str(folder/'optimized.png')
-        else:
-            phases[key] = save(key+'_array',array_phase(c))
+        def progress(event, **data):
+            if event == 'progress':
+                emit(event, value=10*index+data['value']//10,
+                     message=f'{key.upper()} {config.array_count} 点 · '+data['message'])
+        # The same native phase is used for the base, every trial and verification.
+        folder = patterns/key
+        phase = generate_array(c, folder, progress)
+        phases[key] = (save(key+'_array',phase) if config.array_mode == 'direct'
+                       else str(folder/'optimized.png'))
     probe_size = [c.target_width_um, c.target_height_um]
     emit('log', message=f'{config.array_count} 点对准点阵跨度 {probe_size[0]:.1f} × {probe_size[1]:.1f} μm（两片 SLM 共用）。')
     frames = 0
-    total_frames = 17 + 2*config.align_scan_count**2
-    def capture(name, dmd_path, key=None, shift=None, tile=None):
+    total_frames = 17 + 2*config.align_scan_count**2 + 2*int(config.geometry_auto_exposure)
+    exposure = None
+    def capture(name, dmd_path, key=None, shift=None, tile=None, trial=None):
         nonlocal frames
         folder = root/'captures'/name
         folder.mkdir(parents=True)
@@ -116,6 +113,9 @@ def run_alignment(job, config, rpc, emit):
             payload['native_scan_layer'] = key
         if shift is not None:
             payload['panel_delta'] = {key:list(shift)}
+        requested = trial if trial is not None else exposure
+        if requested is not None:
+            payload['exposure_us'] = requested
         result = rpc(payload)
         if result.get('error'):
             raise ValueError(result['error'])
@@ -124,6 +124,10 @@ def run_alignment(job, config, rpc, emit):
             np.save(path,raw)
         save_capture_preview(folder,raw,config.camera_white)
         emit('preview',kind='camera_raw',path=str(path))
+        actual = result.get('exposure_us')
+        if trial is not None:
+            return raw,actual
+        verify_locked_exposure(exposure,actual)
         frames += 1
         emit('progress',value=min(99,progress_start+frames*(100-progress_start)//total_frames),message=name)
         return raw
@@ -140,7 +144,7 @@ def run_alignment(job, config, rpc, emit):
             source = '角标' if info['orientation_source'] == 'corner_markers' else '整幅匹配'
             emit('log', message=f'{name} · {source} · {len(centers)}/{len(points)} 点，拟合 RMS {info["fit_rms_px"]:.2f} px')
         else:
-            points = detect(raw,bg,folder)
+            points = detect(raw,bg,folder,config if key else None)
             centers = points.tolist()
         middle = grid_center(points)
         if not np.isfinite(middle).all() and name.endswith(('_base', '_verify')):
@@ -170,14 +174,18 @@ def run_alignment(job, config, rpc, emit):
         step = min(config.align_step,config.align_limit-max(map(abs,coarse)))
         if step < 1:
             raise ValueError(f'{key.upper()} 粗偏移位于搜索边界，请扩大最大补偿量后重测。')
-        base = grid(key+'_base',white,background,key,coarse)
+        def trial_capture(phase,name,value):
+            return capture(key+'_'+name,white,key,coarse,trial=value)
+        exposure = lock_array_exposure(config,job,root/key,trial_capture,[phases[key]],emit)
+        bg = background if exposure is None else capture(key+'_background_locked',white)
+        base = grid(key+'_base',white,bg,key,coarse)
         probes = []
         for axis in range(2):
             pair = []
             for sign in (-1,1):
                 shift = coarse.copy()
                 shift[axis] += sign*step
-                pair.append(grid(f'{key}_{"xy"[axis]}_{sign:+d}',white,background,key,shift))
+                pair.append(grid(f'{key}_{"xy"[axis]}_{sign:+d}',white,bg,key,shift))
             probes.append(pair)
         row = compensation(base,probes,center,step,2*config.align_limit,config.align_tolerance_px)
         fine = row['delta_panel_px']
@@ -187,9 +195,9 @@ def run_alignment(job, config, rpc, emit):
         ratio = coverage(delta)
         if ratio < .90:
             raise ValueError(f'{key.upper()} 精对准将使估计照明响应降至扫描最佳位置的 {ratio:.1%}，请核对光路。')
-        row.update(coarse_delta_px=coarse,fine_delta_px=fine,delta_panel_px=delta,
+        row.update(locked_exposure_us=exposure,coarse_delta_px=coarse,fine_delta_px=fine,delta_panel_px=delta,
                    fine_step_px=step,relative_illumination_score=ratio)
-        checked = grid(key+'_verify',white,background,key,delta)
+        checked = grid(key+'_verify',white,bg,key,delta)
         movement(base,checked,config.align_tolerance_px)
         if sparse:
             row.update(base_matched=int(np.isfinite(base[:, 0]).sum()),
@@ -201,12 +209,13 @@ def run_alignment(job, config, rpc, emit):
         row.update(previous_panel_px=previous, proposed_panel_px=[a+b for a,b in zip(previous,delta)],
                    verified_error_ccd_px=residual)
         layers[key] = row
+    exposure = None  # The DMD reference uses its original scan exposure.
     repeat = grid('dmd_reference_verify',reference,dark_frame)
     movement(ref_grid,repeat,config.align_tolerance_px)
     if np.linalg.norm(repeat[4,4]-center)>config.align_tolerance_px:
         raise ValueError('DMD 基准中心复拍发生漂移，请稳定光路后重测。')
     report = dict(schema=1,kind='dmd_slm_alignment',reference_ccd_px=center.tolist(),layers=layers,
-                  probe_size_um=probe_size, array_count=config.array_count,
+                  probe_size_um=probe_size, array_count=config.array_count, array_mode=config.array_mode,
                   status='verified_pending_confirmation',hardware=job['hardware'])
     path = root/'alignment.json'
     path.write_text(json.dumps(report,ensure_ascii=False,indent=2,allow_nan=False),encoding='utf-8')

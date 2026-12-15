@@ -9,6 +9,7 @@ from PyQt5 import QtCore, QtGui
 from ..utils.image_transforms import ImageTransform
 from .ccd_detail_view import fitted_scale, orientation_matrix
 from .configuration import camera_qimage
+from .array_preview import draw_dots
 
 
 def frame_geometry(packet):
@@ -51,7 +52,7 @@ class DetailViewport:
         shift = center - matrix.map(raw_center)
         return matrix * QtGui.QTransform.fromTranslate(shift.x(), shift.y())
 
-    def render(self, packet, size):
+    def render(self, packet, size, dots=()):
         if self.geometry != frame_geometry(packet) or self.size.isEmpty() or size.isEmpty():
             return None
         raw = packet[0]
@@ -83,6 +84,8 @@ class DetailViewport:
                        * transform * QtGui.QTransform().scale(factor,factor))
             painter.setTransform(mapping)
             painter.drawImage(0,0,image)
+            painter.setTransform(transform * QtGui.QTransform().scale(factor,factor))
+            draw_dots(painter, dots)
         finally:
             painter.end()
         return output

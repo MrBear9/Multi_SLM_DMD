@@ -78,39 +78,38 @@ class HolographyController(QtCore.QObject):
             self.dialog = HolographyWindow(self)
         return self.dialog
 
-    def phase_test_config(self, key, probe):
+    def phase_test_config(self, key, probe, config=None):
         if key not in ('slm1','slm2'):
             raise ValueError('全息探测相位仅用于 SLM。')
         # Read current edits, including unsaved parameters, without changing the
         # selected mode/operation or requiring a target image and training Python.
-        config = self.ensure_dialog().values()
+        config = config or self.ensure_dialog().values()
         if probe == 'alignment_array':
             # Complete alignment resolves the target field in dual mode before
             # selecting a panel, including when SLM1 supplies the reference size.
             return replace(config, mode='dual').resolve_target_size().alignment_probe(key)
         return replace(config,mode=key,geometry_probe=probe)
 
-    def array_test_config(self, key, probe):
-        """Single-panel propagation using the exact alignment probe geometry."""
+    def array_test_config(self, key, count, method):
         settings = self.ensure_dialog().values()
+        # The regular probe keeps its historical dual-path scale. Single-panel
+        # asymmetric tests use the selected panel's own target and distance.
+        if count == 81 or settings.operation == 'alignment':
+            probe = self.phase_test_config(key, 'alignment_array', settings)
+        else:
+            probe = replace(settings, mode=key).resolve_target_size()
         pitch = (settings.propagation_pitch(key) if key in settings.active_slms
                  else getattr(settings, key+'_pitch_um'))
-        h, w = probe.shape(key)
-        layer = {key+'_width': w, key+'_height': h, key+'_controls_width': w,
-                 key+'_controls_height': h, key+'_pitch_um': getattr(probe, key+'_pitch_um'),
-                 key+'_distance_mm': getattr(probe, key+'_distance_mm')}
-        measured = getattr(probe, key+'_lut_source') == 'measured'
-        layer[key+'_lut_source'] = 'measured' if measured else 'ideal'
-        grid_h, grid_w = settings.grid_shape
-        if settings.uses_layer_grids:
-            grid_h, grid_w = settings.resolve_target_size().grid_report()['shapes'][key]
-        return HolographyConfig(mode=key, operation='array_test', wavelength_nm=probe.wavelength_nm,
+        # Serialize only inputs that can affect this phase. Changing camera
+        # exposure or fitting options must not invalidate the optimized cache.
+        layer = {key+'_'+k:getattr(probe,key+'_'+k)
+                 for k in ('width','height','distance_mm','pitch_um','lut_source')}
+        return HolographyConfig(mode=key, operation='array_test', array_count=count, array_mode=method,
+            wavelength_nm=probe.wavelength_nm, gray_inverted=probe.gray_inverted,
+            lut_profiles={key:probe.lut_profiles[key]} if key in probe.lut_profiles else {},
             target_width_um=probe.target_width_um, target_height_um=probe.target_height_um,
-            gray_inverted=probe.gray_inverted, lut_profiles={key:probe.lut_profiles.get(key)} if measured else {},
-            sampling_um=pitch, grid_width=grid_w, grid_height=grid_h,
-            grid_margin=settings.grid_margin, grid_limit=settings.grid_limit,
-            auto_grid_size=settings.auto_grid_size, steps=settings.steps, learning_rate=settings.learning_rate,
-            **layer)
+            sampling_um=pitch, grid_margin=settings.grid_margin, grid_limit=settings.grid_limit,
+            auto_grid_size=True, steps=settings.steps, learning_rate=settings.learning_rate, **layer)
 
     def open(self):
         self.ensure_dialog().present()
@@ -119,13 +118,14 @@ class HolographyController(QtCore.QObject):
         if self.dialog is not None:
             self.dialog.log.appendPlainText(message)
 
-    def start(self, operation=None, *, array_count=81):
+    def start(self, operation=None, *, array_count=None):
         if self.active:
             raise ValueError('请先完成当前全息任务。')
         w, ui = self.window, self.dialog
         config = ui.values().resolve_target_size()
         if operation == 'dot_array':
-            config.array_count = array_count
+            if array_count is not None:
+                config.array_count = array_count
             config.geometry_method = 'dot_array'
             operation = 'geometry'
         if operation == 'lut':
@@ -139,24 +139,20 @@ class HolographyController(QtCore.QObject):
         if config.operation == 'geometry':
             from ..holography.geometry_limits import validate_probe_bandwidth
             if config.geometry_method=='dot_array':
-                from ..holography.geometry_limits import check_array_sampling
-                if config.array_count == 81:
-                    check_array_sampling(config)
-                else:
-                    from ..holography.sparse import full_probe
-                    full_probe(config)
+                from ..holography.sparse import prepare_probe
+                prepare_probe(config, shifted=True)
             elif config.geometry_method=='probes':
                 validate_probe_bandwidth(config)
             else:
                 from ..holography.checkerboard import board
                 board(config)
-            if config.geometry_search_roi and config.geometry_method!='dot_array':
-                from ..holography.spot_detection import search_rect
-                hardware=self.hardware_signature()
-                size=hardware.get('camera',{}).get('geometry',{}).get('raw_size',[])
-                if len(size)!=2:
-                    raise ValueError('请连接相机并重新读取第三页定位搜索 ROI。')
-                search_rect(config.geometry_search_roi,size[::-1],hardware)
+        if config.operation in ('geometry','alignment') and config.geometry_search_roi:
+            from ..holography.spot_detection import search_rect
+            hardware=self.hardware_signature()
+            size=hardware.get('camera',{}).get('geometry',{}).get('raw_size',[])
+            if len(size)!=2:
+                raise ValueError('请连接相机并重新读取第三页定位搜索 ROI。')
+            search_rect(config.geometry_search_roi,size[::-1],hardware)
         if config.operation == 'feedback' and config.seed_result and config.mode != 'dual':
             key = config.mode
             for axis in ('height','width'):
@@ -201,8 +197,8 @@ class HolographyController(QtCore.QObject):
             for key in config.active_slms:
                 display = w.devices[key].display
                 h, width = config.shape(key)
-                if config.operation == 'geometry' and config.geometry_method == 'dot_array' and config.array_count != 81:
-                    h, width = 1080, 1920
+                if config.operation == 'alignment' or (config.operation == 'geometry' and config.geometry_method == 'dot_array'):
+                    h, width = config.array_shape(key)
                 if h > display.height or width > display.width:
                     raise ValueError(key+' 有效相位尺寸超过当前面板。')
             if config.operation == 'lut':
@@ -405,8 +401,9 @@ class HolographyController(QtCore.QObject):
             for key,path in paths.items():
                 with Image.open(path) as image:
                     size = (self.config.align_dmd_width,self.config.align_dmd_height) if key=='dmd' else self.config.shape(key)[::-1]
-                    if self.config.operation == 'geometry' and self.config.geometry_method == 'dot_array' and self.config.array_count != 81:
-                        size = (1920, 1080)
+                    if (self.config.operation == 'geometry' and self.config.geometry_method == 'dot_array'
+                            or aligning and key in message.get('panel_delta', {})):
+                        size = self.config.array_shape(key)[::-1]
                     if key == native_layer:
                         display = self.window.devices[key].display
                         size = (display.width, display.height)
@@ -443,8 +440,8 @@ class HolographyController(QtCore.QObject):
                     settings[field] = value
             settings['ccdExposureSpinBox']=self.config.exposure_for(settings['ccdExposureSpinBox'])
             if 'exposure_us' in message:
-                if self.config.operation != 'geometry':
-                    raise ValueError('仅几何标定允许辅助重拍曝光。')
+                if self.config.operation != 'geometry' and not (aligning and self.config.geometry_auto_exposure):
+                    raise ValueError('当前任务不允许调整点阵曝光。')
                 exposure = float(message['exposure_us'])
                 if not np.isfinite(exposure) or exposure <= 0:
                     raise ValueError('重拍曝光无效。')
@@ -553,7 +550,8 @@ class HolographyController(QtCore.QObject):
                 result = json.loads(self.alignment_result.read_text(encoding='utf-8'))
                 if result['kind']!='dmd_slm_alignment' or result['status']!='verified_pending_confirmation':
                     raise ValueError('对准结果无效。')
-                if result.get('array_count', 81) != self.config.array_count:
+                if (result.get('array_count', 81) != self.config.array_count
+                        or result.get('array_mode') != self.config.array_mode):
                     raise ValueError('精修点阵与任务设置不符，请检查外部 worker 版本。')
                 lines = [f'DMD 9×9 基准 · SLM 精修与复拍 {self.config.array_count} 点']
                 for key in ('slm1','slm2'):
@@ -566,6 +564,8 @@ class HolographyController(QtCore.QObject):
                     lines.append(f'{key.upper()}　粗移 ({cx:+d}, {cy:+d}) + 精修 ({fx:+d}, {fy:+d}) = 总补偿 ({x:+d}, {y:+d}) 面板 px　→　X {px}、Y {py}。'
                                  f'粗移后中心偏差 ({ex:+.1f}, {ey:+.1f}) CCD px，复拍残差 {row["verified_error_ccd_px"]:.2f} CCD px，'
                                  f'预计照明响应为最佳位置的 {row["relative_illumination_score"]:.1%}。')
+                    if row.get('locked_exposure_us') is not None:
+                        lines[-1] += f' 点阵曝光 {row["locked_exposure_us"]:g} μs。'
                     if self.config.array_count != 81:
                         lines[-1] += f' 复拍匹配 {row["verified_matched"]}/{self.config.array_count} 点。'
                 self.dialog.alignmentSummary.setText('\n'.join(lines))
@@ -608,14 +608,15 @@ class HolographyController(QtCore.QObject):
         current = self.dialog.values().resolve_target_size()
         for field in ('mode','wavelength_nm','gray_inverted','inter_slm_mm','slm2_distance_mm','target_width_um',
                       'target_height_um','slm1_width','slm1_height','slm2_width','slm2_height','slm1_pitch_um',
-                      'slm2_pitch_um','slm1_lut_source','slm2_lut_source','lut_profiles','align_dmd_width','align_dmd_height','align_tolerance_px','align_limit','align_step','align_scan_count','array_count'):
+                      'slm2_pitch_um','slm1_lut_source','slm2_lut_source','lut_profiles','align_dmd_width','align_dmd_height','align_tolerance_px','align_limit','align_step','align_scan_count','array_count',
+                      'array_mode','geometry_search_roi','geometry_auto_exposure','geometry_exposure_target','camera_white'):
             if getattr(current,field)!=getattr(self.config,field):
                 raise ValueError('光路或参考图案参数已改变，请重新测量。')
-        if current.array_count != 81 and any(
+        if (current.array_count != 81 or current.array_mode != 'direct') and any(
                 getattr(current, f) != getattr(self.config, f)
                 for f in ('steps', 'learning_rate', 'sampling_um', 'slm1_sampling_um', 'slm2_sampling_um',
                           'layered_sampling', 'grid_margin', 'grid_limit', 'geometry_mapping')):
-            raise ValueError('非对称点阵参数已改变，请重新测量。')
+            raise ValueError('点阵参数已改变，请重新测量。')
         changes = {}
         original = read_values(w)
         for key in ('slm1','slm2'):

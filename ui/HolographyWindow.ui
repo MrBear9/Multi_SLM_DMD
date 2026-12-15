@@ -2060,9 +2060,105 @@
                 </widget>
                </item>
                <item>
+                <widget class="QGroupBox" name="arrayPanel">
+                 <property name="title"><string>SLM 点阵</string></property>
+                 <layout class="QGridLayout" name="arrayOptions" columnstretch="1,1,1,1,1,1">
+  <item row="0" column="0" colspan="3">
+                <widget class="QComboBox" name="alignmentArrayComboBox">
+                 <property name="toolTip"><string>几何标定与完整对准共用。DMD 基准始终为 9×9。</string></property>
+                 <item><property name="text"><string>81 点 · 规则 9×9（原版）</string></property></item>
+                 <item><property name="text"><string>25 点 · 非对称四角标记</string></property></item>
+                 <item><property name="text"><string>49 点 · 非对称四角标记</string></property></item>
+                </widget>
+               </item>
+                  <item row="0" column="3" colspan="3">
+                   <widget class="QComboBox" name="arrayModeComboBox">
+                    <property name="toolTip"><string>分区优化将直接计算的有效区逐像素固定，只训练外围。全幅联合优化可改变中心，仅用于单片。迭代设置沿用光路页。</string></property>
+                    <item><property name="text"><string>有效区 · 直接计算</string></property></item>
+                    <item><property name="text"><string>有效区 · 全息优化</string></property></item>
+                    <item><property name="text"><string>分区优化 · 固定中心</string></property></item>
+                    <item><property name="text"><string>全幅联合优化（单片）</string></property></item>
+                   </widget>
+                  </item>
+  <item row="1" column="0" colspan="3">
+                   <widget class="QCheckBox" name="geometry_auto_exposure">
+                    <property name="text">
+                     <string>点阵自动曝光并锁定</string>
+                    </property>
+                    <property name="checked">
+                     <bool>false</bool>
+                    </property>
+                   </widget>
+                  </item>
+  <item row="1" column="3" colspan="1">
+                   <widget class="QLabel" name="geometry_exposure_targetLabel">
+                    <property name="text">
+                     <string>目标 / 满量程</string>
+                    </property>
+                   </widget>
+                  </item>
+  <item row="1" column="4" colspan="2">
+                   <widget class="QDoubleSpinBox" name="geometry_exposure_target">
+                    <property name="minimum">
+                     <double>0.2</double>
+                    </property>
+                    <property name="maximum">
+                     <double>0.85</double>
+                    </property>
+                    <property name="value">
+                     <double>0.65</double>
+                    </property>
+                    <property name="decimals">
+                     <number>3</number>
+                    </property>
+                    <property name="keyboardTracking">
+                     <bool>false</bool>
+                    </property>
+                    <property name="toolTip">
+                     <string>探测图案的平滑峰值目标；曝光值不是定位检测阈值。</string>
+                    </property>
+                   </widget>
+                  </item>
+  <item row="2" column="0" colspan="3">
+                   <widget class="QPushButton" name="useGeometrySearchRoiButton">
+                    <property name="text">
+                     <string>读取第三页 ROI 为搜索区域</string>
+                    </property>
+                    <property name="autoDefault">
+                     <bool>false</bool>
+                    </property>
+                   </widget>
+                  </item>
+  <item row="2" column="3" colspan="3">
+                   <widget class="QPushButton" name="clearGeometrySearchRoiButton">
+                    <property name="text">
+                     <string>清除搜索区域</string>
+                    </property>
+                    <property name="autoDefault">
+                     <bool>false</bool>
+                    </property>
+                   </widget>
+                  </item>
+  <item row="3" column="0" colspan="6">
+                   <widget class="QLabel" name="geometrySearchLabel">
+                    <property name="text">
+                     <string>搜索：整个原始画面</string>
+                    </property>
+                    <property name="wordWrap">
+                     <bool>true</bool>
+                    </property>
+                    <property name="toolTip">
+                     <string>读取前在第三页画框；不改变硬件 ROI 或最终目标 ROI。此固定框需包含全部定位点。逐点辅助的临时框只用于当前点，不覆盖此设置。</string>
+                    </property>
+                   </widget>
+                  </item>
+                 </layout>
+                </widget>
+               </item>
+               <item>
                 <widget class="QGroupBox" name="geometryWorkflowGroup">
                  <property name="title">
-                  <string>单 SLM · 9×9 点阵标定</string>
+                  <string>单 SLM · 点阵标定</string>
                  </property>
                  <layout class="QGridLayout" name="geometryWorkflowGroupLayout" columnstretch="0,1,0,1,0,1">
                   <property name="horizontalSpacing">
@@ -2188,45 +2284,6 @@
                     </property>
                     <property name="wordWrap">
                      <bool>true</bool>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="2" column="3" colspan="1">
-                   <widget class="QLabel" name="geometry_exposure_targetLabel">
-                    <property name="text">
-                     <string>曝光亮度目标 / 满量程</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="2" column="4" colspan="2">
-                   <widget class="QDoubleSpinBox" name="geometry_exposure_target">
-                    <property name="minimum">
-                     <double>0.2</double>
-                    </property>
-                    <property name="maximum">
-                     <double>0.85</double>
-                    </property>
-                    <property name="value">
-                     <double>0.65</double>
-                    </property>
-                    <property name="decimals">
-                     <number>3</number>
-                    </property>
-                    <property name="keyboardTracking">
-                     <bool>false</bool>
-                    </property>
-                    <property name="toolTip">
-                     <string>探测图案的平滑峰值目标；曝光值不是定位检测阈值。</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="2" column="0" colspan="3">
-                   <widget class="QCheckBox" name="geometry_auto_exposure">
-                    <property name="text">
-                     <string>标定前自动准备曝光并锁定</string>
-                    </property>
-                    <property name="checked">
-                     <bool>false</bool>
                     </property>
                    </widget>
                   </item>
@@ -2585,39 +2642,6 @@
                     </property>
                     <property name="wordWrap">
                      <bool>true</bool>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="13" column="0" colspan="3">
-                   <widget class="QPushButton" name="useGeometrySearchRoiButton">
-                    <property name="text">
-                     <string>读取第三页 ROI 为搜索区域</string>
-                    </property>
-                    <property name="autoDefault">
-                     <bool>false</bool>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="13" column="3" colspan="3">
-                   <widget class="QPushButton" name="clearGeometrySearchRoiButton">
-                    <property name="text">
-                     <string>清除搜索区域</string>
-                    </property>
-                    <property name="autoDefault">
-                     <bool>false</bool>
-                    </property>
-                   </widget>
-                  </item>
-                  <item row="14" column="0" colspan="6">
-                   <widget class="QLabel" name="geometrySearchLabel">
-                    <property name="text">
-                     <string>搜索：整个原始画面</string>
-                    </property>
-                    <property name="wordWrap">
-                     <bool>true</bool>
-                    </property>
-                    <property name="toolTip">
-                     <string>读取前在第三页画框；不改变硬件 ROI 或最终目标 ROI。此固定框需包含全部定位点。逐点辅助的临时框只用于当前点，不覆盖此设置。</string>
                     </property>
                    </widget>
                   </item>
@@ -3608,7 +3632,7 @@
              <widget class="QWidget" name="alignmentPage">
               <attribute name="title"><string>DMD 基准对准</string></attribute>
               <layout class="QGridLayout" name="alignmentGrid" columnstretch="0,1,0,1" rowstretch="0,0,0,0,0,1">
-               <item row="0" column="0" colspan="4"><widget class="QLabel" name="alignmentInstructions"><property name="wordWrap"><bool>true</bool></property><property name="text"><string>固定曝光和增益。先测 DMD 参考中心，再用局部光栅分别扫描两片 SLM，寻找能覆盖有效区的位置。随后在粗移位置加载所选点阵试移和复拍。DMD 始终使用 9×9 基准。测量结束恢复原画面，核对后再应用总补偿。</string></property></widget></item>
+               <item row="0" column="0" colspan="4"><widget class="QLabel" name="alignmentInstructions"><property name="wordWrap"><bool>true</bool></property><property name="text"><string>固定扫描曝光和增益。先测 DMD 参考中心，再用局部光栅分别扫描两片 SLM，寻找能覆盖有效区的位置。随后在粗移位置加载所选点阵试移和复拍。DMD 始终使用 9×9 基准。测量结束恢复原画面，核对后再应用总补偿。</string></property></widget></item>
                <item row="1" column="0"><widget class="QLabel" name="alignWidthLabel"><property name="text"><string>DMD 参考宽 / px</string></property></widget></item>
                <item row="1" column="1"><widget class="QSpinBox" name="align_dmd_width"><property name="minimum"><number>64</number></property><property name="maximum"><number>8192</number></property><property name="value"><number>640</number></property></widget></item>
                <item row="1" column="2"><widget class="QLabel" name="alignHeightLabel"><property name="text"><string>DMD 参考高 / px</string></property></widget></item>
@@ -3621,15 +3645,6 @@
                <item row="3" column="1"><widget class="QDoubleSpinBox" name="align_tolerance_px"><property name="minimum"><double>0.05</double></property><property name="maximum"><double>20</double></property><property name="value"><double>2</double></property></widget></item>
                <item row="3" column="2"><widget class="QLabel" name="alignScanLabel"><property name="text"><string>照明扫描每轴分区数</string></property></widget></item>
                <item row="3" column="3"><widget class="QSpinBox" name="align_scan_count"><property name="minimum"><number>3</number></property><property name="maximum"><number>15</number></property><property name="value"><number>7</number></property><property name="toolTip"><string>7 表示每片扫描 7×7 块；两片共采 98 幅扫描图。分区越细，采集耗时及存储越大。</string></property></widget></item>
-               <item row="4" column="0"><widget class="QLabel" name="alignmentArrayLabel"><property name="text"><string>SLM 精修与复拍</string></property></widget></item>
-               <item row="4" column="1" colspan="3">
-                <widget class="QComboBox" name="alignmentArrayComboBox">
-                 <property name="toolTip"><string>两片共用同一种布局。非对称点阵按各自有效区进行全息优化，使用光路页设置的步数和学习率。照明扫描、试移与 DMD 基准不变。</string></property>
-                 <item><property name="text"><string>81 点 · 规则 9×9（原版）</string></property></item>
-                 <item><property name="text"><string>25 点 · 非对称四角标记</string></property></item>
-                 <item><property name="text"><string>49 点 · 非对称四角标记</string></property></item>
-                </widget>
-               </item>
                <item row="5" column="0" colspan="4"><widget class="QLabel" name="alignmentSummary"><property name="wordWrap"><bool>true</bool></property><property name="text"><string>等待测量。</string></property></widget></item>
                <item row="6" column="0" colspan="2" alignment="Qt::AlignTop"><widget class="QPushButton" name="applyAlignmentButton"><property name="text"><string>确认并应用双 SLM 补偿…</string></property><property name="autoDefault"><bool>false</bool></property></widget></item>
               </layout>

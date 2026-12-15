@@ -1,0 +1,108 @@
+"""Read-only CCD array preview. Never queue frames behind a running detection."""
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+import time
+
+import numpy as np
+from PyQt5 import QtCore, QtGui
+
+
+def preview_white(ui, metadata):
+    white = ui.camera_white.value()
+    bits = metadata.get('effective_bits') or (metadata.get('camera_geometry') or {}).get('effective_bits')
+    return (1 << bits)-1 if white == 255 and bits and 8 < bits <= 16 else white
+
+
+def recognize(raw, config):
+    from ..holography.array_detection import candidates, regular_grid
+    from ..holography.geometry import fit_mapping, project
+    from ..holography.sparse_matching import match_layout
+
+    # No reference capture or file output during live viewing.
+    camera = candidates(raw, None, None, config)
+    if config.array_count == 81:
+        xy = regular_grid(camera).reshape(-1, 2)
+        grid = np.indices((9, 9)).reshape(2, -1).T[:, ::-1]
+        matrix = fit_mapping(grid, xy, 'affine')
+        errors = np.linalg.norm(project(matrix, grid)-xy, axis=1)
+    else:
+        _, errors, _, xy, _ = match_layout(config, camera)
+    over = errors > config.geometry_tolerance
+    dots = [(x, y, bad) for (x, y), bad in zip(xy, over)]
+    text = f'{len(xy)}/{config.array_count} 点 · 最大偏差 {errors.max():.2f} px'
+    if over.any():
+        text += f' · {over.sum()} 点超限'
+    return dots, text
+
+
+def draw_dots(painter, dots, radius=4.):
+    if not dots:
+        return
+    painter.save()
+    transform = painter.worldTransform()
+    painter.resetTransform()
+    painter.setRenderHint(QtGui.QPainter.Antialiasing)
+    painter.setBrush(QtCore.Qt.NoBrush)
+    for x, y, bad in dots:
+        painter.setPen(QtGui.QPen(QtGui.QColor('#ff9933' if bad else '#35f596'), 1.5))
+        painter.drawEllipse(transform.map(QtCore.QPointF(x+.5, y+.5)), radius, radius)
+    painter.restore()
+
+
+class ArrayPreview:
+    def __init__(self):
+        self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='ccd-array')
+        self.probes = {}
+        self.pending = None
+        self.reset()
+
+    def reset(self):
+        self.key = None
+        self.dots = []
+        self.status = self.summary = ''
+        self.next_sample = 0.
+        self.generation = object()
+
+    def update(self, w, raw, metadata):
+        probes = [(path, c) for key, (path, c) in self.probes.items()
+                  if key in w.devices and w.inputs.tests.get(key, (None, None))[1] == path]
+        if raw is None or len(probes) != 1 or w.holography.hardware_active:
+            if self.key is not None:
+                self.reset()
+            return
+        path, probe = probes[0]
+        ui = w.holography.dialog
+        roi = ui.settings.search_roi
+        white = preview_white(ui, metadata)
+        from .holography_window import OPERATIONS, CONTROLS
+        mapping = CONTROLS['geometry_mapping'][1][ui.geometryMappingComboBox.currentIndex()]
+        limit = ui.geometry_spot_max_fwhm.value()
+        aligning = OPERATIONS[ui.operation.currentIndex()] == 'alignment'
+        tol = (ui.align_tolerance_px if aligning else ui.geometryToleranceSpinBox).value()
+        key = (path, raw.shape, raw.dtype, white, tol, roi, mapping, limit)
+        if key != self.key:
+            self.reset()
+            self.key = key
+            self.status = self.summary = ' · 正在识别点阵'
+        if self.pending is not None:
+            future, generation, frame_id = self.pending
+            if not future.done():
+                return
+            self.pending = None
+            if self.generation is generation:
+                try:
+                    self.dots, text = future.result()
+                    self.summary = f' · {len(self.dots)}/{probe.array_count} 点'
+                    bad = sum(d[2] for d in self.dots)
+                    if bad:
+                        self.summary += f' · {bad} 超限'
+                except Exception as exc:
+                    self.dots, text = [], str(exc)
+                    self.summary = ' · 点阵未匹配'
+                self.status = f' · 点阵帧 {frame_id} · {text}'
+        now = time.monotonic()
+        if now >= self.next_sample:
+            config = replace(probe, camera_white=white, geometry_search_roi=roi, geometry_tolerance=tol,
+                             geometry_mapping=mapping, geometry_spot_max_fwhm=limit)
+            self.pending = self.pool.submit(recognize, raw, config), self.generation, metadata.get('frame_id')
+            self.next_sample = now + .8

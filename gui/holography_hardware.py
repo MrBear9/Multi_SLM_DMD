@@ -75,7 +75,18 @@ class HardwareBridge(QtCore.QObject):
                             width, height = device.display.width, device.display.height
                             x = (width - oriented.width) // 2 + values.get(key + 'OffsetXSpinBox', 0)
                             y = (height - oriented.height) // 2 + values.get(key + 'OffsetYSpinBox', 0)
-                            allow_clip = key in ('slm1', 'slm2') and getattr(self.task.config, 'operation', '') == 'alignment'
+                            cfg = self.task.config
+                            aligning = getattr(cfg, 'operation', '') == 'alignment'
+                            allow_clip = key in ('slm1', 'slm2') and aligning
+                            # Only the optimized surround may be cropped on a translated panel.
+                            if (getattr(cfg,'array_mode',None) == 'split' and key in cfg.active_slms
+                                    and (aligning or (cfg.operation == 'geometry' and cfg.geometry_method == 'dot_array'))
+                                    and source.size == cfg.array_shape(key)[::-1]):
+                                cw, ch = transform.output_size(cfg.shape(key)[::-1])
+                                cx, cy = x+(oriented.width-cw)//2, y+(oriented.height-ch)//2
+                                if cx < 0 or cy < 0 or cx+cw > width or cy+ch > height:
+                                    raise ValueError(f'{key} 偏移会裁掉分区点阵的中心有效区。')
+                                allow_clip = True
                             if not allow_clip and (x < 0 or y < 0 or x + oriented.width > width or y + oriented.height > height):
                                 raise ValueError(f'{key} 标定图案或搜索偏移超出面板，未发送图案。')
                             canvas = Image.new('L', (width, height), 0)

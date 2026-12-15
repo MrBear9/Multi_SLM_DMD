@@ -194,6 +194,7 @@ class CcdDetailController(QtCore.QObject):
         with QtCore.QSignalBlocker(self.window.ccdDetailFreezeButton):
             self.window.ccdDetailFreezeButton.setChecked(False)
         self.window.ccdDetailFreezeButton.setText('冻结画面')
+        self.view.dots = []
         self.view.clear_image()
         self.geometry_overlay.refresh()
         self.navigator.image = self.view.image_item.pixmap().toImage()
@@ -225,6 +226,7 @@ class CcdDetailController(QtCore.QObject):
         transform = ImageTransform(**metadata.get('image_transform', {}))
         orientation_changed = transform != self.view.orientation
         image = preview if preview is not None and transform.is_identity else camera_qimage(raw)
+        self.view.dots = self.window.inputs.preview.dots
         self.view.set_image(image, transform)
         self.geometry_overlay.frame_changed()
         self.navigator.image = image
@@ -241,7 +243,7 @@ class CcdDetailController(QtCore.QObject):
     def overview_image(self, size):
         if self.latest is None or self.overview_viewport is None:
             return None
-        return self.overview_viewport.render(self.latest,size)
+        return self.overview_viewport.render(self.latest, size, self.window.inputs.preview.dots)
 
     def page_changed(self, index):
         if self.window.mainTabWidget.currentWidget() is self.window.ccdDetailPage:
@@ -277,7 +279,8 @@ class CcdDetailController(QtCore.QObject):
                                     ('● 演示图像源' if w.demo else '● 实时预览'))
         metadata = self.displayed[1]
         fps = '冻结帧' if self.frozen else w.ccdActiveAreaLabel.text()
-        w.ccdDetailFrameLabel.setText(f'帧 {metadata.get("frame_id", "—")}   /   {fps}')
+        status = '' if self.frozen else w.inputs.preview.status
+        w.ccdDetailFrameLabel.setText(f'帧 {metadata.get("frame_id", "—")}   /   {fps}' + status)
 
     def view_changed(self):
         with QtCore.QSignalBlocker(self.window.ccdDetailZoomSpinBox):

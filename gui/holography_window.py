@@ -432,6 +432,19 @@ class HolographyWindow(ExperimentWindow):
         running = self.controller.active
         direct = self.operation.currentIndex() == OPERATIONS.index('direct')
         aligning = self.operation.currentIndex() == OPERATIONS.index('alignment')
+        # The same controls follow the task, so switching pages preserves ROI and exposure.
+        parent = self.alignmentPage if aligning else self.geometryDesignPage
+        if self.arrayPanel.parentWidget() is not parent:
+            if aligning:
+                self.alignmentGrid.addWidget(self.arrayPanel, 4, 0, 1, 4)
+            else:
+                self.geometryDesignPageLayout.insertWidget(1, self.arrayPanel)
+            self.arrayPanel.show()
+        full = CONTROLS['array_mode'][1].index('full')
+        self.arrayModeComboBox.model().item(full).setEnabled(not aligning)
+        if aligning and self.arrayModeComboBox.currentIndex() == full:
+            self.arrayModeComboBox.setCurrentIndex(CONTROLS['array_mode'][1].index('split'))
+            self.log.appendPlainText('完整对准需要试移余量，已从全幅联合优化切换为固定中心的分区优化。')
         self.settingsTabs.setTabVisible(self.settingsTabs.indexOf(self.alignmentPage),aligning)
         self.applyAlignmentButton.setEnabled(aligning and not running and self.controller.pending_alignment is not None)
         self.settingsTabs.setTabVisible(self.settingsTabs.indexOf(self.directPage),direct)

@@ -29,6 +29,8 @@ from .device_task import DeviceTask
 from .configuration_sections import setup_configuration_sections
 from .camera_worker import CameraWorker, CaptureRequest
 from .ccd_detail import CcdDetailController
+from .ccd_detail_view import orientation_matrix
+from .array_preview import draw_dots
 from .toupcam_controls import ToupControls
 from .live_inputs import LiveInputs
 from .capture_export import CaptureExport
@@ -704,6 +706,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.camera_ready = self.recording = self.recording_pending = False
         self.disconnecting = False
         self.ccdStateLabel.setText('● 未连接')
+        self.inputs.preview.reset()
         self.ccd_detail.clear()
         self.toupcam.disconnected()
         self.camera_parameters = {}
@@ -1235,14 +1238,16 @@ class MainWindow(QtWidgets.QMainWindow):
         image, metadata, raw = packet
         self.received_frames += 1
         self.camera_preview_packet = (image, metadata)
+        self.inputs.preview.update(self, raw, metadata)
         self.ccd_detail.receive(raw, metadata)
         self.refresh_preview('ccd')
         self.toupcam.acquisition_fps = metadata.get('acquisition_fps')
         self.preview_fps_frames += 1
         raw_shape = metadata.get('raw_shape', image.shape)
-        self.ccdPanelInfoLabel.setText(f'采集 {raw_shape[1]} × {raw_shape[0]}')
-        self.ccdPanelInfoLabel.setToolTip(f'变换后图像：{image.shape[1]} × {image.shape[0]}')
-        self.ccdFrameInfoLabel.setText(f'帧 {metadata["frame_id"]} · 曝光 {metadata["exposure"]:g} μs · 增益 {metadata["gain"]:g}')
+        self.ccdPanelInfoLabel.setText(f'采集 {raw_shape[1]} × {raw_shape[0]}' + self.inputs.preview.summary)
+        self.ccdPanelInfoLabel.setToolTip(f'变换后图像：{image.shape[1]} × {image.shape[0]}' + self.inputs.preview.status)
+        self.ccdFrameInfoLabel.setText(f'帧 {metadata["frame_id"]} · 曝光 {metadata["exposure"]:g} μs · 增益 {metadata["gain"]:g}'
+                                       + self.inputs.exposure_hint(raw,metadata["exposure"],metadata))
         self.ccdStateLabel.setText('● 演示图像源' if self.demo else '● 正在取帧')
         self.update_actions()
 
@@ -1267,6 +1272,23 @@ class MainWindow(QtWidgets.QMainWindow):
             step = max(1, max(array.shape[:2]) // max(1, self.ccdPreviewLabel.width()*2))
             array = np.ascontiguousarray(array[::step, ::step])
             self.images['ccd'] = camera_qimage(array)
+            dots = self.inputs.preview.dots
+            if dots:
+                # Raw pixel centres -> oriented camera frame -> overview.
+                h, w = self.ccd_detail.latest[0].shape[:2]
+                oh, ow = self.camera_preview_packet[0].shape[:2]
+                transform = orientation_matrix(ImageTransform(**metadata.get('image_transform', {})))
+                overview = self.images['ccd'].scaled(self.ccdPreviewLabel.contentsRect().size(), QtCore.Qt.KeepAspectRatio)
+                pixmap = QtGui.QPixmap.fromImage(overview)
+                painter = QtGui.QPainter(pixmap)
+                painter.translate(pixmap.width()/2, pixmap.height()/2)
+                painter.scale(pixmap.width()/ow, pixmap.height()/oh)
+                painter.setTransform(transform, True)
+                painter.translate(-w/2, -h/2)
+                draw_dots(painter, dots, 3.)
+                painter.end()
+                self.ccdPreviewLabel.setPixmap(pixmap)
+                return
         if key in self.images:
             image = self.images[key]
             if key in DISPLAY_KEYS and getattr(self, key + 'PreviewModeComboBox').currentIndex() == 0:

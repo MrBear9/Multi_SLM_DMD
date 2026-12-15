@@ -87,6 +87,7 @@ class HolographyConfig:
     magnification_source: str = 'manual'
     geometry_mapping: str = 'affine'
     array_count: int = 81
+    array_mode: str = 'direct'  # direct, optimized, split (frozen center), full
     geometry_method: str = 'probes'
     checker_cell_px: int = 64
     checker_columns: int = 7
@@ -188,6 +189,11 @@ class HolographyConfig:
             for slm in ('slm1', 'slm2'):
                 for axis in ('width', 'height'):
                     data.setdefault(slm + '_controls_' + axis, side)
+        if 'array_mode' not in data:
+            if data.get('array_count', 81) != 81:
+                data['array_mode'] = 'full' if data.get('operation') in ('array_test','geometry') else 'optimized'
+            elif data.get('operation') == 'array_test':
+                data['array_mode'] = 'optimized'
         return cls(**data)
 
     @property
@@ -226,6 +232,9 @@ class HolographyConfig:
 
     def shape(self, key):
         return getattr(self, key + '_height'), getattr(self, key + '_width')
+
+    def array_shape(self, key):
+        return (1080, 1920) if self.array_mode in ('split', 'full') else self.shape(key)
 
     def control_shape(self, key):
         return getattr(self, key + '_controls_height'), getattr(self, key + '_controls_width')
@@ -315,7 +324,9 @@ class HolographyConfig:
                        target_height_um=self.target_height_um * scale)
 
     def validate_alignment(self):
-        from .geometry_limits import check_array_sampling
+        from .sparse import prepare_probe
+        if self.array_mode == 'full':
+            raise ValueError('全幅联合优化没有试移余量，完整对准请选择分区或有效区模式。')
         if type(self.array_count) is not int or self.array_count not in (25, 49, 81):
             raise ValueError('精对准点阵请选择 25、49 或 81 点。')
         if type(self.align_scan_count) is not int or not 3 <= self.align_scan_count <= 15:
@@ -331,13 +342,7 @@ class HolographyConfig:
         if not .05 <= self.align_tolerance_px <= 20:
             raise ValueError('请设置有效的 CCD 验证误差限值（0.05～20 px）。')
         for key in ('slm1','slm2'):
-            probe = self.alignment_probe(key)
-            if self.array_count == 81:
-                check_array_sampling(probe)
-            else:
-                from .sparse import prepare_probe
-                prepare_probe(probe, full_panel=False)
-
+            prepare_probe(self.alignment_probe(key))
 
     def validate(self):
         from .lut import validate_settings
@@ -394,6 +399,7 @@ class HolographyConfig:
             'camera_profile': ('connected', 'toup', 'dvp'),
             'magnification_source': ('manual', 'calibrated'),
             'geometry_mapping': ('similarity', 'affine', 'perspective'),
+            'array_mode': ('direct','optimized','split','full'),
             'geometry_method': ('probes', 'checkerboard', 'dot_array'),
             'geometry_pattern': ('sequential', 'asymmetric'),
             'geometry_assistance': ('automatic', 'manual', 'on_failure'),

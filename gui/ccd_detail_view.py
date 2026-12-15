@@ -4,6 +4,7 @@ import math
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from ..utils.image_transforms import ImageTransform
+from .array_preview import draw_dots
 
 
 def orientation_matrix(orientation):
@@ -41,6 +42,7 @@ class CcdDetailView(QtWidgets.QGraphicsView):
         self.roi_name = 'ROI 01'
         self.show_roi = True
         self.calibration_polygons = []
+        self.dots = []
         self.draw_mode = False
         self.action = None
         self.setDragMode(self.ScrollHandDrag)
@@ -257,6 +259,7 @@ class CcdDetailView(QtWidgets.QGraphicsView):
         super().leaveEvent(event)
 
     def drawForeground(self, painter, rect):
+        draw_dots(painter, self.dots)
         self.draw_calibration(painter, labels=True)
         if self.roi is None or not self.show_roi:
             return

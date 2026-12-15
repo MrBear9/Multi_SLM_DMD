@@ -3,53 +3,9 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from .diagnostics import gray_channel
+from .array_detection import candidates
 from .geometry import fit_mapping, project
 from .sparse import marker_groups, points
-
-
-def candidates(raw, background, folder, c):
-    frame = gray_channel(raw)
-    if frame.max() > c.camera_white*1.01:
-        raise ValueError('采集值超过相机白电平，请核对 CCD 位深及白电平设置。')
-    diff = frame.astype(np.float32) - gray_channel(background)
-    scale = min(1., 2400/max(diff.shape))
-    small = cv2.resize(diff, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-    local = cv2.GaussianBlur(small, (0, 0), 1.) - cv2.GaussianBlur(small, (0, 0), 6.)
-    peak = cv2.dilate(local, np.ones((11, 11), np.uint8))
-    y, x = np.where((local == peak) & (local > max(1., .025*local.max())))
-    order = np.argsort(-local[y, x])[:5*c.array_count]
-    centers = []
-    radius = round(4/scale)
-    yy, xx = np.mgrid[-radius:radius+1, -radius:radius+1]
-    for i in order:
-        cx, cy = np.rint((np.array([x[i], y[i]])+.5)/scale-.5).astype(int)
-        if not (radius <= cx < diff.shape[1]-radius and radius <= cy < diff.shape[0]-radius):
-            continue
-        region = np.s_[cy-radius:cy+radius+1, cx-radius:cx+radius+1]
-        crop = diff[region]
-        if frame[region].max() >= c.camera_white:
-            continue
-        # A bright flat-topped spot can fill over half the centroid window.
-        # Estimate the local floor from its perimeter, excluding the peak.
-        base = np.median(np.concatenate((crop[0], crop[-1], crop[1:-1, 0], crop[1:-1, -1])))
-        weight = np.maximum(crop-base-.15*(crop.max()-base), 0)
-        if weight.sum() <= 0:
-            continue
-        center = np.array([cx, cy]) + [(weight*a).sum()/weight.sum() for a in (xx, yy)]
-        if all(np.linalg.norm(center-q) > radius for q in centers):
-            centers.append(center)
-        if len(centers) >= 3*c.array_count:
-            break
-    preview = np.uint8(np.clip(local*(255/max(1., local.max())), 0, 255))
-    Image.fromarray(preview).save(folder/'difference.png')
-    marked = cv2.cvtColor(preview, cv2.COLOR_GRAY2RGB)
-    for p in centers:
-        cv2.circle(marked, tuple(np.rint(p*scale).astype(int)), 6, (0, 255, 0), 1)
-    Image.fromarray(marked).save(folder/'centers.png')
-    if len(centers) < .75*c.array_count:
-        raise ValueError('有效峰不足，请检查曝光、饱和、焦距与背景差分图。')
-    return np.asarray(centers)
 
 
 def nearest(predicted, camera, gate):
@@ -168,25 +124,35 @@ def frame_fits(c, p, camera, seeds):
             yield matrix, train, a, b
 
 
-def alignment_points(c, raw, background, folder):
-    """One unshifted target layout per trial. Keep physical IDs across frames."""
-    camera = candidates(raw, background, folder, c)
+def match_layout(c, camera):
+    """Match one unshifted array. The preview can show even an out-of-tolerance fit."""
     p = points(c)
     tol = c.geometry_tolerance
+    trials = []
     for source, generate in (('corner_markers', marker_hypotheses), ('point_set', hypotheses)):
-        trials = [t for t in frame_fits(c, p, camera, generate(p, camera)) if t[1].max() <= tol]
-        if trials:
+        trials.extend(frame_fits(c, p, camera, generate(p, camera)))
+        if any(t[1].max() <= tol for t in trials):
             break
     if not trials:
-        raise ValueError(f'{folder.name} 未找到覆盖两轴的可靠点阵，请检查曝光、衍射和角标。')
-    matrix, errors, ids, hits = min(trials, key=lambda t: (-len(t[2]), np.mean(t[1]**2)))
+        raise ValueError('未找到覆盖两轴的可靠点阵，请检查曝光、衍射和角标。')
+    matrix, errors, ids, hits = min(trials, key=lambda t: (t[1].max() > tol, -len(t[2]), np.mean(t[1]**2)))
     predicted = project(matrix, p)
-    for other, *_ in trials:
-        if np.linalg.norm(predicted-project(other, p), axis=1).max() > 2*tol:
-            raise ValueError(f'{folder.name} 有多个有效点阵，无法确定对准中心。')
+    for other, residuals, *_ in trials:
+        if residuals.max() <= tol and np.linalg.norm(predicted-project(other, p), axis=1).max() > 2*tol:
+            raise ValueError('有多个有效点阵，无法确定对准中心。')
+    return matrix, errors, ids, camera[hits], source
+
+
+def alignment_points(c, raw, background, folder):
+    camera = candidates(raw, background, folder, c)
+    matrix, errors, ids, measured, source = match_layout(c, camera)
+    p = points(c)
+    save_matches(folder, c, matrix, raw.shape, p[ids], measured, False)
+    if errors.max() > c.geometry_tolerance:
+        raise ValueError(f'{folder.name} 匹配 {len(ids)}/{len(p)} 点，最大误差 {errors.max():.2f} px '
+                         f'超过 {c.geometry_tolerance:g} px，请检查 matches.png 及曝光。')
     ordered = np.full_like(p, np.nan)
-    ordered[ids] = camera[hits]
-    save_matches(folder, c, matrix, raw.shape, p[ids], camera[hits], False)
+    ordered[ids] = measured
     info = dict(orientation_source=source, matched_ids=(ids+1).tolist(),
                 fit_rms_px=float(np.sqrt(np.mean(errors**2))), matrix=matrix.tolist())
     return ordered, info
@@ -239,9 +205,11 @@ def save_matches(folder, config, matrix, shape, physical, measured, shifted):
     """Draw the predicted outline and stable physical IDs without extra light."""
     with Image.open(folder/'difference.png') as image:
         canvas = np.array(image.convert('RGB'))
-    scale = np.array(canvas.shape[:2][::-1])/np.array(shape[:2][::-1])
+    from .spot_detection import search_rect
+    x, y, w, h = search_rect(config.geometry_search_roi,shape)
+    scale = np.array(canvas.shape[:2][::-1])/[w,h]
     def pixel(q):
-        return np.rint((q+.5)*scale-.5).astype(np.int32)
+        return np.rint((q-[x,y]+.5)*scale-.5).astype(np.int32)
     layout = points(config, shifted)
     groups = marker_groups(len(layout))
     corners = [g[0] for g in groups.values()]

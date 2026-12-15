@@ -86,7 +86,11 @@ class ArrayOptimizationDialog(QtWidgets.QDialog):
         except (OSError, ValueError, TypeError, KeyError) as exc:
             self.message.setText(f'点阵结果无效，请核对外部 worker 版本。{exc}')
             return
-        if 'points_um' in result:
+        if 'initial_outer' in result:
+            before = result['initial_outer']
+            reduction = 1-result['best_outer']/max(before, 1e-12)
+            summary += f'\n中心灰度固定 · 模拟外围能量降低 {reduction:.1%}（均匀照明）'
+        if 'phase_shape' in result:
             pixmap = QtGui.QPixmap(str(self.root/'simulation.png'))
             if not pixmap.isNull():
                 self.preview.setPixmap(pixmap.scaled(420, 360, QtCore.Qt.KeepAspectRatio,

@@ -15,6 +15,7 @@ from ..holography.camera import rectify
 
 
 CONTROLS = {
+    'array_mode': ('arrayModeComboBox', ('direct', 'optimized', 'split', 'full')),
     'array_count': ('alignmentArrayComboBox', (81, 25, 49)),
     'direct_kernel': ('direct_kernel', ('legacy','fftfreq','both')),
     'slm1_lut_source': ('slm1_lut_source', ('model','ideal','measured')),
@@ -82,14 +83,8 @@ class HolographySettings(QtCore.QObject):
             signal = control.toggled if isinstance(control,QtWidgets.QCheckBox) else control.valueChanged
             signal.connect(self.manual_changed)
         u.target.textChanged.connect(lambda _: self.preview_timer.start(150))
-        u.geometryStartButton.setText('开始点阵标定…')
-        def choose_array():
-            labels = ['25 点 · 全幅非对称（四角标记）', '49 点 · 全幅非对称（四角标记）', '81 点 · 原版 9×9']
-            label, ok = QtWidgets.QInputDialog.getItem(u, '几何标定', '选择标定图案', labels, 0, False)
-            if ok:
-                count = (25, 49, 81)[labels.index(label)]
-                u.guarded(lambda: u.controller.start('dot_array', array_count=count))
-        u.geometryStartButton.clicked.connect(choose_array)
+        u.geometryStartButton.setText('开始点阵标定')
+        u.geometryStartButton.clicked.connect(lambda: u.guarded(lambda: u.controller.start('dot_array')))
         u.matchTargetPhysicalButton.clicked.connect(self.match_target_physical)
         u.matchGeometryRangeButton.clicked.connect(self.match_geometry_range)
         u.geometryLoadButton.clicked.connect(lambda: u.guarded(self.load_profile))
@@ -223,12 +218,12 @@ class HolographySettings(QtCore.QObject):
         self.ui.lut_panel.refresh()
 
     def update_bandwidth(self, config):
-        from ..holography.geometry_limits import check_array_sampling
+        from ..holography.sparse import prepare_probe
         if config.mode == 'dual':
             text = '请选择单片 SLM 标定。'
         else:
             try:
-                check_array_sampling(config)
+                prepare_probe(config, shifted=True)
                 text = (f'完整目标 {config.target_width_um:g} × {config.target_height_um:g} μm。'
                         '先采集整幅点阵，再用第二幅点阵核验方向。')
             except ValueError as exc:
@@ -318,7 +313,7 @@ class HolographySettings(QtCore.QObject):
         u.reconstructionScaleSpinBox.setEnabled(automatic)
         u.relayMagnificationSpinBox.setEnabled(u.cameraOpticalPathComboBox.currentIndex()==1)
         u.geometryStartButton.setEnabled(not running and u.mode.currentIndex()!=2 and u.cameraOpticalPathComboBox.currentIndex()!=2)
-        u.geometryStartButton.setToolTip('显示两幅 25、49 或 81 点 点阵并采集，自动检查方向、完整目标覆盖及定位误差。')
+        u.geometryStartButton.setToolTip('显示两幅 25、49 或 81 点阵并采集，自动检查方向、完整目标覆盖及定位误差。')
         u.geometryLoadButton.setEnabled(not running)
         u.geometrySaveButton.setEnabled(not running and bool(self.pending or self.profile))
         u.registerTargetButton.setEnabled(not running and u.mode.currentIndex()!=2)
