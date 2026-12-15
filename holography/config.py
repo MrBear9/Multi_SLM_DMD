@@ -86,6 +86,7 @@ class HolographyConfig:
     relay_magnification: float = 1.
     magnification_source: str = 'manual'
     geometry_mapping: str = 'affine'
+    array_count: int = 81
     geometry_method: str = 'probes'
     checker_cell_px: int = 64
     checker_columns: int = 7
@@ -308,11 +309,15 @@ class HolographyConfig:
         from .geometry_limits import alignment_probe_scale
         scale = alignment_probe_scale(self)
         return replace(self.alignment_layer(key),
+                       sampling_um=self.propagation_pitch(key),
+                       geometry_tolerance=self.align_tolerance_px,
                        target_width_um=self.target_width_um * scale,
                        target_height_um=self.target_height_um * scale)
 
     def validate_alignment(self):
         from .geometry_limits import check_array_sampling
+        if type(self.array_count) is not int or self.array_count not in (25, 49, 81):
+            raise ValueError('精对准点阵请选择 25、49 或 81 点。')
         if type(self.align_scan_count) is not int or not 3 <= self.align_scan_count <= 15:
             raise ValueError('照明扫描每轴分区数应为 3～15。')
         if self.mode != 'dual' or self.camera_optical_path == 'unsupported':
@@ -326,7 +331,12 @@ class HolographyConfig:
         if not .05 <= self.align_tolerance_px <= 20:
             raise ValueError('请设置有效的 CCD 验证误差限值（0.05～20 px）。')
         for key in ('slm1','slm2'):
-            check_array_sampling(self.alignment_probe(key))
+            probe = self.alignment_probe(key)
+            if self.array_count == 81:
+                check_array_sampling(probe)
+            else:
+                from .sparse import prepare_probe
+                prepare_probe(probe, full_panel=False)
 
 
     def validate(self):

@@ -1,6 +1,6 @@
 """Nonmodal progress and explicit loading of an offline SLM test pattern."""
 import json
-from PyQt5 import QtCore, QtWidgets
+from PyQt5 import QtCore, QtGui, QtWidgets
 
 
 class ArrayOptimizationDialog(QtWidgets.QDialog):
@@ -17,6 +17,9 @@ class ArrayOptimizationDialog(QtWidgets.QDialog):
         layout = QtWidgets.QVBoxLayout(self)
         self.message = QtWidgets.QLabel('正在启动外部 Python…')
         self.message.setWordWrap(True)
+        self.preview = QtWidgets.QLabel()
+        self.preview.setAlignment(QtCore.Qt.AlignCenter)
+        self.preview.hide()
         self.progress = QtWidgets.QProgressBar()
         self.progress.setRange(0, 100)
         buttons = QtWidgets.QDialogButtonBox()
@@ -25,7 +28,7 @@ class ArrayOptimizationDialog(QtWidgets.QDialog):
         self.close_button = buttons.addButton('取消计算', buttons.RejectRole)
         self.load_button.clicked.connect(self.load_requested)
         self.close_button.clicked.connect(self.reject)
-        for widget in (self.message, self.progress, buttons):
+        for widget in (self.message, self.preview, self.progress, buttons):
             layout.addWidget(widget)
         self.resize(390, self.sizeHint().height())
         self.process = QtCore.QProcess(self)
@@ -83,6 +86,17 @@ class ArrayOptimizationDialog(QtWidgets.QDialog):
         except (OSError, ValueError, TypeError, KeyError) as exc:
             self.message.setText(f'点阵结果无效，请核对外部 worker 版本。{exc}')
             return
+        if 'points_um' in result:
+            pixmap = QtGui.QPixmap(str(self.root/'simulation.png'))
+            if not pixmap.isNull():
+                self.preview.setPixmap(pixmap.scaled(420, 360, QtCore.Qt.KeepAspectRatio,
+                                                     QtCore.Qt.SmoothTransformation))
+                self.preview.show()
+                summary += (f"\n目标面模拟光强 · {result['distance_mm']:g} mm · 中心区域"
+                            f"\n相对峰值 −45 至 0 dB · 采样 {result['sampling_um']:g} μm")
+                if 'marker_ids' in result:
+                    summary += '\n左上 L 形三点 · 右上水平双点 · 左下垂直双点 · 右下单点'
+                self.adjustSize()
         self.ready.emit()
         self.progress.setValue(100)
         self.message.setText(summary)

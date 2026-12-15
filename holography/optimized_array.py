@@ -25,10 +25,45 @@ def axis_target(coords, centers, aperture_um, wave_z, pitch):
     return amplitude, windows.float()
 
 
-def optimize_array(probe, root, emit):
-    check_array_sampling(probe)
+def paired_target(model, p, c, aperture, wave_z):
+    masks, lobes = [], []
+    for axis, size in enumerate(aperture):
+        coord = model.xy[0, 0, :, 0] if axis == 0 else model.xy[0, :, 0, 1]
+        distance = coord[None] - coord.new_tensor(p[:, axis])[:, None]
+        sigma = max(.44*wave_z/size, .65*c.sampling_um)
+        lobes.append(torch.exp(-distance.square()/(4*sigma**2)))
+        masks.append((distance.abs() <= 2.5*sigma).float())
+    if any(not mask.any(1).all() for mask in masks):
+        raise ValueError('点阵超出 ASM 视野。')
+    windows = masks[1].T @ masks[0]
+    if windows.max() > 1:
+        raise ValueError('光斑窗口重叠，请增大跨度或减少点数。')
+    return lobes[1].T @ lobes[0], masks[0], masks[1], (windows == 0).float()
+
+
+def preview_image(power, probe):
+    """Peak-relative intensity in dB, cropped with 10% margin on each side."""
+    h, w = power.shape
+    def region(n, span):
+        half = min(n//2, max(1, round(.6*span/probe.sampling_um)))
+        return slice(n//2-half, n//2+half)
+    roi = power[region(h, probe.target_height_um), region(w, probe.target_width_um)]
+    db = 10*np.log10(np.maximum(roi/max(float(power.max()), 1e-12), 1e-5))
+    return Image.fromarray(np.uint8(np.clip((db+45)*255/45, 0, 255)))
+
+
+def optimize_array(probe, root, emit, shifted=False):
     key = probe.mode
-    xs, ys = array_axes(probe)
+    sparse = probe.array_count != 81
+    if sparse:
+        from .sparse import points, seed_phase, prepare_probe, usable_aperture, marker_ids
+        probe = prepare_probe(probe, full_panel=probe.operation != 'alignment')
+        p = points(probe, shifted)
+        xs, ys = p.T
+        Image.fromarray(seed_phase(probe, p)).save(root/'direct.png')
+    else:
+        check_array_sampling(probe)
+        xs, ys = array_axes(probe)
     # Outer centers sit at the probe boundaries. Reserve half a cell beyond
     # them without changing the physical target positions or the direct seed.
     c = replace(probe, target_width_um=probe.target_width_um*9/8,
@@ -45,9 +80,12 @@ def optimize_array(probe, root, emit):
     h, w = c.shape(key)
     pixel = getattr(c, key+'_pitch_um')
     wave_z = c.wavelength_nm * getattr(c, key+'_distance_mm')
-    ax, wx = axis_target(model.xy[0,0,:,0], xs, w*pixel, wave_z, c.sampling_um)
-    ay, wy = axis_target(model.xy[0,:,0,1], ys, h*pixel, wave_z, c.sampling_um)
-    target = ay[:, None] * ax
+    if sparse:
+        target, wx, wy, dark = paired_target(model, p, c, usable_aperture(probe), wave_z)
+    else:
+        ax, wx = axis_target(model.xy[0,0,:,0], xs, w*pixel, wave_z, c.sampling_um)
+        ay, wy = axis_target(model.xy[0,:,0,1], ys, h*pixel, wave_z, c.sampling_um)
+        target = ay[:, None] * ax
     target = target / torch.linalg.vector_norm(target)
     best_loss = float('inf')
     for step in range(c.steps+1):
@@ -55,12 +93,17 @@ def optimize_array(probe, root, emit):
         amplitude = model.propagated_field({key:gray})[0,0].abs()
         power = amplitude.square()
         # Matched spot shape and background suppression, balanced integrated
-        # energy in 81 non-overlapping windows, and power delivered to the spots.
+        # energy in non-overlapping windows, and power delivered to the spots.
         energy = wy @ power @ wx.T
+        if sparse:
+            energy = energy.diagonal()
         overlap = (amplitude*target).sum()/torch.linalg.vector_norm(amplitude).clamp_min(1e-12)
         efficiency = energy.sum()/(h*w*(pixel/c.sampling_um)**2)
         cv2 = energy.var(unbiased=False)/energy.mean().square().clamp_min(1e-12)
         loss = 1-overlap + .25*cv2 + .25*(1-efficiency)
+        if sparse:
+            # Penalize concentrated stray peaks as well as total leakage.
+            loss = loss + .2*torch.linalg.vector_norm(power*dark)/torch.linalg.vector_norm(power).clamp_min(1e-12)
         score = float(loss.detach())
         if not np.isfinite(score):
             raise ValueError('点阵优化出现非有限误差，请检查光路参数或降低学习率。')
@@ -80,6 +123,12 @@ def optimize_array(probe, root, emit):
     Image.fromarray((best[0,0]*255).round().byte().cpu().numpy()).save(root/'optimized.png')
     result = dict(slm=key, x_um=xs.tolist(), y_um=ys.tolist(), initial_loss=initial_loss,
                   best_loss=best_loss, best_step=best_step, steps=c.steps)
+    if sparse:
+        with torch.no_grad():
+            simulated = model.propagated_field({key: best})[0, 0].abs().square().cpu().numpy()
+        preview_image(simulated, probe).save(root/'simulation.png')
+        result.update(sampling_um=probe.sampling_um, distance_mm=getattr(probe, key+'_distance_mm'))
+        result.update(points_um=p.tolist(), shifted=shifted, count=len(p), marker_ids=marker_ids(len(p)))
     (root/'array-result.json').write_text(json.dumps(result, indent=2), encoding='utf-8')
     emit('result', message=f'点阵优化完成，保留第 {best_step} 步。')
     return result

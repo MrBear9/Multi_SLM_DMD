@@ -119,12 +119,13 @@ class HolographyController(QtCore.QObject):
         if self.dialog is not None:
             self.dialog.log.appendPlainText(message)
 
-    def start(self, operation=None):
+    def start(self, operation=None, *, array_count=81):
         if self.active:
             raise ValueError('请先完成当前全息任务。')
         w, ui = self.window, self.dialog
         config = ui.values().resolve_target_size()
         if operation == 'dot_array':
+            config.array_count = array_count
             config.geometry_method = 'dot_array'
             operation = 'geometry'
         if operation == 'lut':
@@ -139,7 +140,11 @@ class HolographyController(QtCore.QObject):
             from ..holography.geometry_limits import validate_probe_bandwidth
             if config.geometry_method=='dot_array':
                 from ..holography.geometry_limits import check_array_sampling
-                check_array_sampling(config)
+                if config.array_count == 81:
+                    check_array_sampling(config)
+                else:
+                    from ..holography.sparse import full_probe
+                    full_probe(config)
             elif config.geometry_method=='probes':
                 validate_probe_bandwidth(config)
             else:
@@ -196,6 +201,8 @@ class HolographyController(QtCore.QObject):
             for key in config.active_slms:
                 display = w.devices[key].display
                 h, width = config.shape(key)
+                if config.operation == 'geometry' and config.geometry_method == 'dot_array' and config.array_count != 81:
+                    h, width = 1080, 1920
                 if h > display.height or width > display.width:
                     raise ValueError(key+' 有效相位尺寸超过当前面板。')
             if config.operation == 'lut':
@@ -398,6 +405,8 @@ class HolographyController(QtCore.QObject):
             for key,path in paths.items():
                 with Image.open(path) as image:
                     size = (self.config.align_dmd_width,self.config.align_dmd_height) if key=='dmd' else self.config.shape(key)[::-1]
+                    if self.config.operation == 'geometry' and self.config.geometry_method == 'dot_array' and self.config.array_count != 81:
+                        size = (1920, 1080)
                     if key == native_layer:
                         display = self.window.devices[key].display
                         size = (display.width, display.height)
@@ -544,7 +553,9 @@ class HolographyController(QtCore.QObject):
                 result = json.loads(self.alignment_result.read_text(encoding='utf-8'))
                 if result['kind']!='dmd_slm_alignment' or result['status']!='verified_pending_confirmation':
                     raise ValueError('对准结果无效。')
-                lines = []
+                if result.get('array_count', 81) != self.config.array_count:
+                    raise ValueError('精修点阵与任务设置不符，请检查外部 worker 版本。')
+                lines = [f'DMD 9×9 基准 · SLM 精修与复拍 {self.config.array_count} 点']
                 for key in ('slm1','slm2'):
                     row = result['layers'][key]
                     x,y = row['delta_panel_px']
@@ -555,6 +566,8 @@ class HolographyController(QtCore.QObject):
                     lines.append(f'{key.upper()}　粗移 ({cx:+d}, {cy:+d}) + 精修 ({fx:+d}, {fy:+d}) = 总补偿 ({x:+d}, {y:+d}) 面板 px　→　X {px}、Y {py}。'
                                  f'粗移后中心偏差 ({ex:+.1f}, {ey:+.1f}) CCD px，复拍残差 {row["verified_error_ccd_px"]:.2f} CCD px，'
                                  f'预计照明响应为最佳位置的 {row["relative_illumination_score"]:.1%}。')
+                    if self.config.array_count != 81:
+                        lines[-1] += f' 复拍匹配 {row["verified_matched"]}/{self.config.array_count} 点。'
                 self.dialog.alignmentSummary.setText('\n'.join(lines))
                 self.pending_alignment = result
             except (OSError,ValueError,KeyError,TypeError) as exc:
@@ -595,9 +608,14 @@ class HolographyController(QtCore.QObject):
         current = self.dialog.values().resolve_target_size()
         for field in ('mode','wavelength_nm','gray_inverted','inter_slm_mm','slm2_distance_mm','target_width_um',
                       'target_height_um','slm1_width','slm1_height','slm2_width','slm2_height','slm1_pitch_um',
-                      'slm2_pitch_um','slm1_lut_source','slm2_lut_source','lut_profiles','align_dmd_width','align_dmd_height','align_tolerance_px','align_limit','align_step','align_scan_count'):
+                      'slm2_pitch_um','slm1_lut_source','slm2_lut_source','lut_profiles','align_dmd_width','align_dmd_height','align_tolerance_px','align_limit','align_step','align_scan_count','array_count'):
             if getattr(current,field)!=getattr(self.config,field):
                 raise ValueError('光路或参考图案参数已改变，请重新测量。')
+        if current.array_count != 81 and any(
+                getattr(current, f) != getattr(self.config, f)
+                for f in ('steps', 'learning_rate', 'sampling_um', 'slm1_sampling_um', 'slm2_sampling_um',
+                          'layered_sampling', 'grid_margin', 'grid_limit', 'geometry_mapping')):
+            raise ValueError('非对称点阵参数已改变，请重新测量。')
         changes = {}
         original = read_values(w)
         for key in ('slm1','slm2'):

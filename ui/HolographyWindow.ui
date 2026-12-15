@@ -3608,7 +3608,7 @@
              <widget class="QWidget" name="alignmentPage">
               <attribute name="title"><string>DMD 基准对准</string></attribute>
               <layout class="QGridLayout" name="alignmentGrid" columnstretch="0,1,0,1" rowstretch="0,0,0,0,0,1">
-               <item row="0" column="0" colspan="4"><widget class="QLabel" name="alignmentInstructions"><property name="wordWrap"><bool>true</bool></property><property name="text"><string>固定曝光和增益。先测 DMD 参考中心，再用局部光栅分别扫描两片 SLM，寻找能覆盖有效区的位置。随后在粗移位置加载 9×9 点阵精对准。测量结束恢复原画面，核对后再应用总补偿。</string></property></widget></item>
+               <item row="0" column="0" colspan="4"><widget class="QLabel" name="alignmentInstructions"><property name="wordWrap"><bool>true</bool></property><property name="text"><string>固定曝光和增益。先测 DMD 参考中心，再用局部光栅分别扫描两片 SLM，寻找能覆盖有效区的位置。随后在粗移位置加载所选点阵试移和复拍。DMD 始终使用 9×9 基准。测量结束恢复原画面，核对后再应用总补偿。</string></property></widget></item>
                <item row="1" column="0"><widget class="QLabel" name="alignWidthLabel"><property name="text"><string>DMD 参考宽 / px</string></property></widget></item>
                <item row="1" column="1"><widget class="QSpinBox" name="align_dmd_width"><property name="minimum"><number>64</number></property><property name="maximum"><number>8192</number></property><property name="value"><number>640</number></property></widget></item>
                <item row="1" column="2"><widget class="QLabel" name="alignHeightLabel"><property name="text"><string>DMD 参考高 / px</string></property></widget></item>
@@ -3621,8 +3621,17 @@
                <item row="3" column="1"><widget class="QDoubleSpinBox" name="align_tolerance_px"><property name="minimum"><double>0.05</double></property><property name="maximum"><double>20</double></property><property name="value"><double>2</double></property></widget></item>
                <item row="3" column="2"><widget class="QLabel" name="alignScanLabel"><property name="text"><string>照明扫描每轴分区数</string></property></widget></item>
                <item row="3" column="3"><widget class="QSpinBox" name="align_scan_count"><property name="minimum"><number>3</number></property><property name="maximum"><number>15</number></property><property name="value"><number>7</number></property><property name="toolTip"><string>7 表示每片扫描 7×7 块；两片共采 98 幅扫描图。分区越细，采集耗时及存储越大。</string></property></widget></item>
-               <item row="4" column="0" colspan="4"><widget class="QLabel" name="alignmentSummary"><property name="wordWrap"><bool>true</bool></property><property name="text"><string>等待测量。</string></property></widget></item>
-               <item row="5" column="0" colspan="2" alignment="Qt::AlignTop"><widget class="QPushButton" name="applyAlignmentButton"><property name="text"><string>确认并应用双 SLM 补偿…</string></property><property name="autoDefault"><bool>false</bool></property></widget></item>
+               <item row="4" column="0"><widget class="QLabel" name="alignmentArrayLabel"><property name="text"><string>SLM 精修与复拍</string></property></widget></item>
+               <item row="4" column="1" colspan="3">
+                <widget class="QComboBox" name="alignmentArrayComboBox">
+                 <property name="toolTip"><string>两片共用同一种布局。非对称点阵按各自有效区进行全息优化，使用光路页设置的步数和学习率。照明扫描、试移与 DMD 基准不变。</string></property>
+                 <item><property name="text"><string>81 点 · 规则 9×9（原版）</string></property></item>
+                 <item><property name="text"><string>25 点 · 非对称四角标记</string></property></item>
+                 <item><property name="text"><string>49 点 · 非对称四角标记</string></property></item>
+                </widget>
+               </item>
+               <item row="5" column="0" colspan="4"><widget class="QLabel" name="alignmentSummary"><property name="wordWrap"><bool>true</bool></property><property name="text"><string>等待测量。</string></property></widget></item>
+               <item row="6" column="0" colspan="2" alignment="Qt::AlignTop"><widget class="QPushButton" name="applyAlignmentButton"><property name="text"><string>确认并应用双 SLM 补偿…</string></property><property name="autoDefault"><bool>false</bool></property></widget></item>
               </layout>
              </widget>
              <widget class="QWidget" name="directPage">

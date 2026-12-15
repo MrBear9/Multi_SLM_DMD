@@ -25,7 +25,7 @@ OPERATION_HINTS = {
     'feedback': '用 CCD 实拍结果改进当前目标图的相位。连接所选 SLM 和相机，核对目标 ROI，固定照明和曝光，再点「开始」。',
     'calibrate': '用多组测试相位和 CCD 实拍图拟合传播模型，供后续生成或回环复用。先核对映射和曝光，设置采集组数与训练轮数，再点「开始」。',
     'direct': '用单片 SLM 离线生成相位或批量比较参数。选择 SLM1 或 SLM2，在 Direct-SGD 页选目标图，设置距离、采样间距和 P、K，再点「开始」。',
-    'alignment': '连接显示器输出型 DMD、双 SLM 和 CCD，固定曝光与增益后点「开始」。程序先逐片扫描照明，再从粗移位置测 9×9 点阵。核对粗移、精修和复拍残差后点「确认并应用双 SLM 补偿」。',
+    'alignment': '连接显示器输出型 DMD、双 SLM 和 CCD，固定曝光与增益后点「开始」。程序先逐片扫描照明，再从粗移位置测所选精修点阵。核对粗移、精修和复拍残差后点「确认并应用双 SLM 补偿」。',
 }
 VIEW_FIELDS = ('targetDesignViewComboBox', 'cameraDesignViewComboBox',
                'showTargetRoiCheckBox', 'rectifyTargetCheckBox')

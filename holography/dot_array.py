@@ -85,10 +85,26 @@ def solve(config, grids):
 
 
 def run_array(job, config, rpc, emit):
-    check_sampling(config)
     key = config.mode
     root = Path(job['output'])
-    patterns = [array_phase(config,axes(config,shift)) for shift in (False,True)]
+    sparse = config.array_count != 81
+    if sparse:
+        from .optimized_array import optimize_array
+        from .sparse_matching import candidates, solve_sparse
+        patterns = []
+        for index, name in enumerate(('array', 'direction')):
+            folder = root/name
+            folder.mkdir(parents=True, exist_ok=True)
+            def progress(event, **data):
+                if event == 'progress':
+                    emit(event, value=30*index+round(.3*data['value']),
+                         message=f'第 {index+1} 幅 '+data['message'])
+            optimize_array(config, folder, progress, shifted=bool(index))
+            with Image.open(folder/'optimized.png') as image:
+                patterns.append(np.array(image))
+    else:
+        check_sampling(config)
+        patterns = [array_phase(config,axes(config,shift)) for shift in (False,True)]
     exposure = None
 
     def capture(pattern, name, exposure_us):
@@ -121,16 +137,24 @@ def run_array(job, config, rpc, emit):
         exposure = prepare_exposure(capture,patterns[:1],config.exposure_for(camera.get('exposure',config.geometry_exposure_us)),
                                     limits,config.camera_white,config.geometry_exposure_target,None,record)
         emit('geometry_exposure_locked',exposure_us=exposure)
-    background,_ = capture(np.zeros(config.shape(key),np.uint8),'background',exposure)
+    background,_ = capture(np.zeros_like(patterns[0]),'background',exposure)
     grids = []
     for i, pattern in enumerate(patterns):
         label = ('array','direction')[i]
         raw,_ = capture(pattern,label,exposure)
         if raw.shape != background.shape:
             raise ValueError('点阵采集期间相机尺寸发生变化。')
-        grids.append(detect(raw,background,root/'captures'/label))
-        emit('progress',value=45*(i+1),message=f'已识别第 {i+1} 幅 9×9 点阵。')
-    matrix,training,validation,physical,measured = solve(config,grids)
+        folder = root/'captures'/label
+        grids.append(candidates(raw, background, folder, config) if sparse else detect(raw, background, folder))
+        emit('progress', value=75+15*i if sparse else 45*(i+1), message=f'已提取第 {i+1} 幅点阵候选。')
+    details = {}
+    if sparse:
+        solution = solve_sparse(config, grids, details)
+        method = '四角标记' if details['orientation_source'] == 'corner_markers' else '整幅点集（角标未通过）'
+        emit('log', message='方向定位方式：'+method)
+    else:
+        solution = solve(config, grids)
+    matrix,training,validation,physical,measured = solution
     roi = roi_info(matrix,config,raw.shape)
     passed = max(training.max(),validation.max()) <= config.geometry_tolerance and roi['coverage'] >= .99999
     profile = dict(schema=1,kind='holography_geometry',method='dot_array',validated=bool(passed),
@@ -138,10 +162,17 @@ def run_array(job, config, rpc, emit):
                    raw_shape=list(raw.shape[:2]),roi=roi,training_errors_px=training.tolist(),
                    validation_errors_px=validation.tolist(),target_validation={'passed':bool(passed)},
                    physical_um=[p.tolist() for p in physical],camera_px=[p.tolist() for p in measured])
+    if sparse:
+        from .sparse_matching import save_matches
+        for i, label in enumerate(('array', 'direction')):
+            save_matches(root/'captures'/label, config, matrix, raw.shape,
+                         physical[i], measured[i], bool(i))
+        profile.update(**details, array_count=config.array_count, probe_shape=list(patterns[0].shape),
+                       validation_rms_px=float(np.sqrt(np.mean(validation**2))))
     path = root/'geometry.json'
     path.write_text(json.dumps(profile,ensure_ascii=False,indent=2,allow_nan=False),encoding='utf-8')
     if not passed:
         raise ValueError(f'点阵误差或覆盖未通过：验证最大 {validation.max():.2f} px，拟合最大 {training.max():.2f} px，覆盖 {roi["coverage"]:.1%}。详见 geometry.json。')
     validate_profile(profile,config)
-    emit('result',path=str(path),message=f'9×9 点阵标定完成，验证最大误差 {validation.max():.2f} px。请核对后应用。')
+    emit('result',path=str(path),message=f'{config.array_count} 点标定完成，验证 {len(validation)} 点，最大误差 {validation.max():.2f} px。请核对后应用。')
     return profile

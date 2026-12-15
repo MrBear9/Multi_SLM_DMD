@@ -24,11 +24,23 @@ def dmd_array(width,height):
     return image
 
 
+def grid_center(grid):
+    return grid[4, 4] if grid.ndim == 3 else grid[len(grid)//2]
+
+
 def movement(base, grid, tolerance):
-    base = base.reshape(81,2)
-    centered = base-base.mean(axis=0)
-    ordered = min(orientations(grid),key=lambda pts:np.mean((pts-pts.mean(axis=0)-centered)**2))
-    diffs = ordered-base
+    if base.ndim == 2:
+        # Both sparse frames are ordered by physical spot ID. Missing
+        # measurements must never be replaced by fitted coordinates.
+        diffs = grid-base
+        diffs = diffs[np.isfinite(diffs).all(axis=1)]
+        if len(diffs) < .5*len(base):
+            raise ValueError('两幅点阵共同识别的点不足，不能估计平移。')
+    else:
+        base = base.reshape(81,2)
+        centered = base-base.mean(axis=0)
+        ordered = min(orientations(grid),key=lambda pts:np.mean((pts-pts.mean(axis=0)-centered)**2))
+        diffs = ordered-base
     shift = np.median(diffs,axis=0)
     if np.percentile(np.linalg.norm(diffs-shift,axis=1),90)>tolerance:
         raise ValueError('试移后点阵形状改变，不能可靠换算为面板平移。')
@@ -46,11 +58,11 @@ def compensation(base, probes, reference, step, limit, tolerance):
     singular = np.linalg.svd(jacobian,compute_uv=False)
     if singular[-1]*step <= tolerance or singular[0]/singular[-1] > 20:
         raise ValueError('X/Y 试移响应过小或方向无法区分，请增大试移量或检查光路。')
-    error = base[4,4]-reference
+    error = grid_center(base)-reference
     delta = np.zeros(2,dtype=int) if np.linalg.norm(error)<=tolerance else np.rint(np.linalg.solve(jacobian,-error)).astype(int)
     if np.abs(delta).max()>limit:
         raise ValueError('所需补偿超过本次最大补偿量，请先粗调光路或核对点阵。')
-    return dict(center_ccd_px=base[4,4].tolist(),error_ccd_px=error.tolist(),
+    return dict(center_ccd_px=grid_center(base).tolist(),error_ccd_px=error.tolist(),
                 response_ccd_per_panel_px=jacobian.tolist(),delta_panel_px=delta.tolist())
 
 
@@ -67,12 +79,27 @@ def run_alignment(job, config, rpc, emit):
     dark = save('dmd_dark',np.zeros_like(dmd))
     white = save('dmd_white',np.full_like(dmd,255))
     flat = {key:save(key+'_flat',np.zeros(config.shape(key),np.uint8)) for key in LAYERS}
+    sparse = config.array_count != 81
+    probes_by_layer = {key: config.alignment_probe(key) for key in LAYERS}
     phases = {}
-    for key in LAYERS:
-        c = config.alignment_probe(key)
-        phases[key] = save(key+'_array',array_phase(c))
+    progress_start = 20 if sparse else 0
+    for index, (key, c) in enumerate(probes_by_layer.items()):
+        if sparse:
+            from .optimized_array import optimize_array
+            folder = patterns/key
+            folder.mkdir(exist_ok=True)
+            def progress(event, **data):
+                if event == 'progress':
+                    emit('progress', value=10*index+data['value']//10,
+                         message=f'{key.upper()} {config.array_count} 点 · '+data['message'])
+            # Generate once. Trial translations and verification must use the
+            # identical native phase on the same aperture as the coarse scan.
+            optimize_array(c, folder, progress)
+            phases[key] = str(folder/'optimized.png')
+        else:
+            phases[key] = save(key+'_array',array_phase(c))
     probe_size = [c.target_width_um, c.target_height_um]
-    emit('log', message=f'对准点阵跨度 {probe_size[0]:.1f} × {probe_size[1]:.1f} μm（两片 SLM 共用）。')
+    emit('log', message=f'{config.array_count} 点对准点阵跨度 {probe_size[0]:.1f} × {probe_size[1]:.1f} μm（两片 SLM 共用）。')
     frames = 0
     total_frames = 17 + 2*config.align_scan_count**2
     def capture(name, dmd_path, key=None, shift=None, tile=None):
@@ -98,17 +125,30 @@ def run_alignment(job, config, rpc, emit):
         save_capture_preview(folder,raw,config.camera_white)
         emit('preview',kind='camera_raw',path=str(path))
         frames += 1
-        emit('progress',value=min(99,frames*100//total_frames),message=name)
+        emit('progress',value=min(99,progress_start+frames*(100-progress_start)//total_frames),message=name)
         return raw
     def grid(name, dmd_path, bg, key=None, shift=None):
         raw = capture(name,dmd_path,key,shift)
         if raw.shape != bg.shape:
             raise ValueError('对准期间采集分辨率发生变化。')
         folder = root/'captures'/name
-        points = detect(raw,bg,folder)
+        info = {}
+        if sparse and key:
+            from .sparse_matching import alignment_points
+            points, info = alignment_points(probes_by_layer[key], raw, bg, folder)
+            centers = points[np.isfinite(points).all(axis=1)].tolist()
+            source = '角标' if info['orientation_source'] == 'corner_markers' else '整幅匹配'
+            emit('log', message=f'{name} · {source} · {len(centers)}/{len(points)} 点，拟合 RMS {info["fit_rms_px"]:.2f} px')
+        else:
+            points = detect(raw,bg,folder)
+            centers = points.tolist()
+        middle = grid_center(points)
+        if not np.isfinite(middle).all() and name.endswith(('_base', '_verify')):
+            raise ValueError(f'{name} 中心光斑缺失，无法验证实际中心位置，请检查饱和或遮挡。')
         measurement = dict(dmd_pattern=Path(dmd_path).name,active_slm=key,
-                           delta_panel_px=list(shift or (0,0)),center_ccd_px=points[4,4].tolist(),
-                           centers_ccd_px=points.tolist())
+                           delta_panel_px=list(shift or (0,0)),
+                           center_ccd_px=middle.tolist() if np.isfinite(middle).all() else None,
+                           centers_ccd_px=centers, **info)
         (folder/'measurement.json').write_text(json.dumps(measurement,indent=2),encoding='utf-8')
         return points
 
@@ -151,7 +191,10 @@ def run_alignment(job, config, rpc, emit):
                    fine_step_px=step,relative_illumination_score=ratio)
         checked = grid(key+'_verify',white,background,key,delta)
         movement(base,checked,config.align_tolerance_px)
-        residual = float(np.linalg.norm(checked[4,4]-center))
+        if sparse:
+            row.update(base_matched=int(np.isfinite(base[:, 0]).sum()),
+                       verified_matched=int(np.isfinite(checked[:, 0]).sum()))
+        residual = float(np.linalg.norm(grid_center(checked)-center))
         if residual > config.align_tolerance_px:
             raise ValueError(f'{key.upper()} 补偿复拍残差 {residual:.2f} CCD px 超限，不能应用。')
         previous = [baseline[key+'Offset'+axis+'SpinBox'] for axis in 'XY']
@@ -163,7 +206,7 @@ def run_alignment(job, config, rpc, emit):
     if np.linalg.norm(repeat[4,4]-center)>config.align_tolerance_px:
         raise ValueError('DMD 基准中心复拍发生漂移，请稳定光路后重测。')
     report = dict(schema=1,kind='dmd_slm_alignment',reference_ccd_px=center.tolist(),layers=layers,
-                  probe_size_um=probe_size,
+                  probe_size_um=probe_size, array_count=config.array_count,
                   status='verified_pending_confirmation',hardware=job['hardware'])
     path = root/'alignment.json'
     path.write_text(json.dumps(report,ensure_ascii=False,indent=2,allow_nan=False),encoding='utf-8')
