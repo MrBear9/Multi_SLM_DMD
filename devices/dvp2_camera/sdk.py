@@ -229,6 +229,24 @@ class DvpApi:
         dll.dvpShowPropertyModalDialog.argtypes = [c_uint32, c_void_p]
         dll.dvpShowPropertyModalDialog.restype = c_int
 
+    def exposure_limits(self, handle):
+        """Older SDKs and some cameras do not expose manual control ranges."""
+        limits = {}
+        for name, key, scalar in [('Exposure', 'exposure_range', c_double),
+                                  ('AnalogGain', 'gain_range', c_float)]:
+            getter = getattr(self.dll, 'dvpGet' + name + 'Descr', None)
+            if getter is None:
+                continue
+            class Descriptor(Structure):
+                _fields_ = [('step', scalar), ('minimum', scalar), ('maximum', scalar),
+                            ('default', scalar), ('reserved', c_uint32 * 32)]
+            getter.argtypes = [c_uint32, POINTER(Descriptor)]
+            desc = Descriptor()
+            if (getter(handle, byref(desc)) == DVP_STATUS_OK
+                    and 0 < desc.minimum <= desc.maximum < float('inf')):
+                limits[key] = (desc.minimum, desc.maximum)
+        return limits
+
     def list_devices(self) -> list[DvpCameraInfo]:
         count = c_uint32()
         check_status(self.dll.dvpRefresh(byref(count)), "dvpRefresh")

@@ -7,10 +7,9 @@ import numpy as np
 from PyQt5 import QtCore, QtGui
 
 
-def preview_white(ui, metadata):
-    white = ui.camera_white.value()
-    bits = metadata.get('effective_bits') or (metadata.get('camera_geometry') or {}).get('effective_bits')
-    return (1 << bits)-1 if white == 255 and bits and 8 < bits <= 16 else white
+def preview_white(ui, metadata, raw=None):
+    from ..holography.acquisition import white_level
+    return white_level(ui.camera_white.value() if ui else 255, metadata, raw)
 
 
 def recognize(raw, config):
@@ -73,7 +72,7 @@ class ArrayPreview:
         path, probe = probes[0]
         ui = w.holography.dialog
         roi = ui.settings.search_roi
-        white = preview_white(ui, metadata)
+        white = preview_white(ui, metadata, raw)
         from .holography_window import OPERATIONS, CONTROLS
         mapping = CONTROLS['geometry_mapping'][1][ui.geometryMappingComboBox.currentIndex()]
         limit = ui.geometry_spot_max_fwhm.value()

@@ -19,7 +19,7 @@ class HolographyLutPanel(QtCore.QObject):
             label.setSizePolicy(QtWidgets.QSizePolicy.Preferred,QtWidgets.QSizePolicy.Maximum)
         ui.settingsTabs.insertTab(ui.settingsTabs.indexOf(ui.feedbackPage),self.page,'LUT 标定')
         for name in ('slm1_lut_source','slm2_lut_source','lut_split','lut_negative',
-                     'lut_gray_step','lut_carrier_x','lut_carrier_y'):
+                     'lut_gray_step','lut_carrier_x','lut_carrier_y','lut_auto_exposure'):
             setattr(ui,name,getattr(self.page,name))
         for name,action in (
             ('lutReadRoiButton',self.read_roi),('lutLoadButton',self.load),

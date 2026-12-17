@@ -179,11 +179,12 @@ def pil_image_qimage(image: Image.Image) -> QtGui.QImage:
                             QtGui.QImage.Format_RGBA8888).copy()
 
 
-def camera_qimage(image: np.ndarray, *, maximum=None) -> QtGui.QImage:
+def camera_qimage(image: np.ndarray, *, metadata=None) -> QtGui.QImage:
     # Preview-only conversion. Capture files retain the original frame values.
     if image.dtype != np.uint8:
-        maximum = maximum if maximum is not None else (float(image.max()) if image.size else 1.0)
-        image = np.clip(image.astype(np.float32) * (255.0 / max(maximum, 1)), 0, 255).astype(np.uint8)
+        from ..holography.acquisition import white_level
+        from ..holography.diagnostics import display_gray
+        image = display_gray(image, white_level(255, metadata or {}, image))
     if image.ndim == 2:
         data = np.ascontiguousarray(image)
         fmt = QtGui.QImage.Format_Grayscale8

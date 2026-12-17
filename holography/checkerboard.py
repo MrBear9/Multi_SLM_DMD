@@ -15,6 +15,7 @@ from PIL import Image
 
 from .diagnostics import gray_channel, save_capture_preview
 from .geometry import fit_mapping, project, roi_info
+from .acquisition import load_capture
 from .geometry_exposure import prepare_exposure
 from .spot_detection import search_rect
 
@@ -156,11 +157,13 @@ def run_checkerboard(job,config,rpc,emit):
         folder=root/'captures'/name;folder.mkdir(parents=True,exist_ok=True)
         path=folder/(key+'.png');Image.fromarray(pattern).save(path)
         payload={'paths':{key:str(path)},'capture_path':str(folder/'raw.npy')}
+        if name.startswith('exposure_'):
+            payload['probe_roi'] = roi
         if exposure is not None: payload['exposure_us']=exposure
         result=rpc(payload)
         if result.get('error'): raise RuntimeError(result['error'])
         actual=result.get('exposure_us',exposure)
-        raw=np.load(result['path'],allow_pickle=False)
+        raw=load_capture(result,config)
         # Preserve a canonical raw path even if a hardware adapter returns another.
         if Path(result['path']) != folder/'raw.npy': np.save(folder/'raw.npy',raw)
         save_capture_preview(folder,raw,config.camera_white)
@@ -209,7 +212,7 @@ def run_checkerboard(job,config,rpc,emit):
         limits=camera.get('exposure_range')
         if limits: limits=[limits[0],min(limits[1],config.capture_timeout*1e6/max(config.average_frames+config.discard_frames+2,1))]
         exposure=prepare_exposure(auto_capture,[patterns[0]],exposure or config.exposure_for(camera.get('exposure',config.geometry_exposure_us)),
-            limits,config.camera_white,config.geometry_exposure_target,roi,record)
+            limits,config.camera_white,config.geometry_exposure_target,roi,record,config=config)
         emit('geometry_exposure_locked',exposure_us=exposure)
     measured=[]; raw_shape=None; stability=[]; repeat_reports=[]
     for index,pattern in enumerate(patterns):

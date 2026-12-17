@@ -30,6 +30,7 @@ class HolographyConfig:
     lut_gray_step: int = 4
     lut_split: str = 'vertical'
     lut_negative: bool = True
+    lut_auto_exposure: bool = True
     lut_carrier_x: float = 0.
     lut_carrier_y: float = 0.
     wavelength_nm: float = 532.
@@ -110,6 +111,10 @@ class HolographyConfig:
     geometry_detector: str = 'spot'
     geometry_probe: str = 'focus'
     geometry_auto_exposure: bool = False
+    array_focus_scan: bool = False
+    focus_range_percent: float = 20.
+    focus_coarse_step_mm: float = 5.
+    focus_tolerance_mm: float = 2.
     geometry_exposure_target: float = .65
     geometry_movement_check: bool = True
     geometry_ring_radius: float = 100.
@@ -225,6 +230,11 @@ class HolographyConfig:
             return self.geometry_width_um, self.geometry_height_um
         return self.target_width_um, self.target_height_um
 
+    @property
+    def prepares_exposure(self):
+        return (self.lut_auto_exposure if self.operation == 'lut' else
+                self.operation in ('geometry','alignment') and self.geometry_auto_exposure)
+
     def exposure_for(self, current):
         if not self.stage_exposure_enabled:
             return current
@@ -314,6 +324,37 @@ class HolographyConfig:
         distance = self.inter_slm_mm + self.slm2_distance_mm
         return replace(self, mode=key, slm1_distance_mm=distance)
 
+    def focus_bounds(self):
+        """Physical limits of the standalone test, after selecting one layer."""
+        if not .1 <= self.focus_range_percent <= 99.9:
+            raise ValueError('聚焦测试扫描范围须为 ±0.1%～±99.9%。')
+        if not .1 <= self.focus_coarse_step_mm <= 10000:
+            raise ValueError('聚焦测试粗扫步长须为 0.1～10000 mm。')
+        target = getattr(self, self.mode+'_distance_mm')
+        span = target*self.focus_range_percent/100
+        low, high = max(.1, round(target-span, 3)), min(10000., round(target+span, 3))
+        if not low < target < high:
+            raise ValueError('聚焦测试需要在目标两侧采样，请检查目标距离和扫描范围。')
+        return low, high
+
+    def focus_probe(self, key):
+        """Use one fixed probe span throughout the independent distance test."""
+        from .geometry_limits import check_array_sampling, probe_scale
+        layer = self.alignment_layer(key) if self.mode == 'dual' else replace(self, mode=key).resolve_target_size()
+        nearest, farthest = layer.focus_bounds()
+        if self.array_count == 81:
+            field = key+'_distance_mm'
+            try:
+                scale = probe_scale([replace(layer, **{field:nearest})])
+                layer.target_width_um *= scale
+                layer.target_height_um *= scale
+                check_array_sampling(replace(layer, **{field:farthest}))
+            except ValueError as exc:
+                raise ValueError(f'9×9 点阵无法覆盖 {nearest:g}～{farthest:g} mm，请缩小测试范围。{exc}') from exc
+        return replace(layer, sizing_mode='manual', array_mode='direct', array_focus_scan=True,
+                       settle_seconds=min(.1, layer.settle_seconds), average_frames=1,
+                       discard_frames=min(1, layer.discard_frames))
+
     def alignment_probe(self, key):
         from .geometry_limits import alignment_probe_scale
         scale = alignment_probe_scale(self)
@@ -346,6 +387,11 @@ class HolographyConfig:
 
     def validate(self):
         from .lut import validate_settings
+        for name in ('array_focus_scan','geometry_auto_exposure','lut_auto_exposure'):
+            if type(getattr(self,name)) is not bool:
+                raise ValueError(f'{name} 需要布尔值。')
+        if not .1 <= self.focus_tolerance_mm <= 100:
+            raise ValueError('聚焦距离测试的误差阈值须为 0.1～100 mm。')
         validate_settings(self)
         if self.operation == 'direct':
             from .direct_plan import sweep

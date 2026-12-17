@@ -88,7 +88,7 @@ class HolographyWindow(ExperimentWindow):
         for name in ('camera_flip_x','camera_flip_y'):
             getattr(self,name).toggled.connect(lambda _: self.mapping_confirmed.setChecked(False))
         self.mapping_confirmed.setToolTip('原始相机坐标：X 向右、Y 向下；先水平/垂直翻转，再按图像坐标旋转。有效采样应包含 Binning 和目标平面到传感器的倍率。此处不自动推断光路方向。')
-        self.camera_white.setToolTip('输入相机实际饱和码值：8 位常为 255；12 位未左移常为 4095；16 位容器不一定代表 65535。')
+        self.camera_white.setToolTip('255 和 65535 随采集位深自动切换。其他自定义白电平在有效范围内保留，例如未左移的 12 位可填 4095。')
         for name in ('grid_width', 'grid_height'):
             getattr(self, name).setToolTip('勾选自动计算时，宽高随倍率、采样间距和目标视野变化。取消勾选可手动填写，运行时会补足视野。')
         self.cameraCenterButton.setToolTip('只填入原始帧几何中心；不代表已完成几何标定，不自动勾选确认。')
@@ -130,6 +130,9 @@ class HolographyWindow(ExperimentWindow):
         self.readGeometryExposureButton.clicked.connect(lambda: self.guarded(lambda: self.read_exposure('geometry_exposure_us')))
         self.readReconstructionExposureButton.clicked.connect(lambda: self.guarded(lambda: self.read_exposure('reconstruction_exposure_us')))
         self.set_values(HolographyConfig.defaults())
+        self._exposure_default = True
+        self.geometry_auto_exposure.clicked.connect(self.keep_exposure_choice)
+        self.camera_connected(controller.window.camera_parameters)
         self.layered_sampling.toggled.connect(self.update_grid_report)
         self.auto_grid_size.toggled.connect(self.update_grid_report)
         for name in ('grid_width','grid_height','grid_margin','grid_limit','sampling_um','slm1_sampling_um','slm2_sampling_um',
@@ -140,6 +143,24 @@ class HolographyWindow(ExperimentWindow):
         self.feedback_auto_calibrate.toggled.connect(self.update_controls)
         self.feedback_online_model.toggled.connect(self.update_controls)
         self.update_controls()
+
+    def keep_exposure_choice(self):
+        self._exposure_default = False
+
+    def camera_connected(self, parameters):
+        if self._exposure_default:
+            self.geometry_auto_exposure.setChecked(bool(parameters.get('exposure_range')))
+        self.sync_camera_levels(parameters)
+
+    def sync_camera_levels(self, parameters, raw=None):
+        from ..holography.acquisition import camera_levels
+        dark, white = camera_levels(self.camera_dark.value(), self.camera_white.value(), parameters, raw)
+        if white != self.camera_white.value():
+            # A range change does not move the camera or invalidate the geometry.
+            with QtCore.QSignalBlocker(self.camera_white), QtCore.QSignalBlocker(self.camera_dark):
+                self.camera_white.setValue(white)
+                self.camera_dark.setValue(dark)
+            self.log.appendPlainText(f'按相机有效位深更新黑白电平为 {dark:g}～{white:g}。')
 
     def use_geometry_search_roi(self):
         from ..holography.spot_detection import search_rect
@@ -239,6 +260,7 @@ class HolographyWindow(ExperimentWindow):
         return HolographyConfig(**values, seed=self.seed)
 
     def set_values(self, config):
+        self.keep_exposure_choice()
         self.settings.loading = True
         for key, value in asdict(config).items():
             if key in CONTROLS or key in STORED_FIELDS or key in ('geometry_profile','seed'):
@@ -356,6 +378,7 @@ class HolographyWindow(ExperimentWindow):
                 if not valid:
                     raise ValueError('无效的全息预览参数：'+key)
             self.set_values(config)
+            self.sync_camera_levels(self.controller.window.camera_parameters)
             for key, value in environment.items():
                 getattr(self, key).setText(value)
             # Restore together: the rectification checkbox normally changes the

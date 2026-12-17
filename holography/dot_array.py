@@ -8,7 +8,8 @@ from PIL import Image
 from .diagnostics import save_capture_preview
 from .geometry import fit_mapping, project, roi_info, signature, validate_profile
 from .array_detection import candidates, detect
-from .geometry_exposure import lock_array_exposure, verify_locked_exposure
+from .acquisition import load_capture
+from .geometry_exposure import ExposureNotReady, lock_array_exposure, verify_locked_exposure
 from .sparse import generate_array
 from .geometry_limits import array_axes as axes
 from .probe_phase import array_phase
@@ -45,6 +46,38 @@ def run_array(job, config, rpc, emit):
     root = Path(job['output'])
     sparse = config.array_count != 81
     from .sparse_matching import solve_sparse
+    def capture(pattern, name, exposure_us):
+        folder = root/'captures'/name
+        folder.mkdir(parents=True,exist_ok=True)
+        path, raw_path = folder/(key+'.png'), folder/'raw.npy'
+        Image.fromarray(pattern).save(path)
+        payload = dict(paths={key:str(path)},capture_path=str(raw_path))
+        if name.startswith('exposure_'):
+            payload['probe_roi'] = config.geometry_search_roi
+        if exposure_us is not None:
+            payload['exposure_us'] = exposure_us
+        result = rpc(payload)
+        if result.get('error'):
+            raise ValueError(result['error'])
+        raw = load_capture(result, config)
+        if Path(result['path']) != raw_path:
+            np.save(raw_path,raw)
+        if not job.get('focus_only'):
+            save_capture_preview(folder,raw,config.camera_white)
+            emit('preview',kind='camera_raw',path=str(raw_path))
+        actual = result.get('exposure_us')
+        if not name.startswith('exposure_'):
+            verify_locked_exposure(exposure_us,actual)
+            if job.get('focus_only') and result.get('saturated_fraction', 0.) >= .001:
+                raise ExposureNotReady('点阵过曝，重新检查曝光和光路')
+        return raw,actual
+
+    if config.array_focus_scan:
+        from .focus_scan import scan_focus
+        scan = scan_focus(config, job, root/'focus', capture, emit)
+        if job.get('focus_only'):
+            return scan
+        config = scan
     patterns = []
     for index, name in enumerate(('array', 'direction')):
         def progress(event, **data):
@@ -52,27 +85,6 @@ def run_array(job, config, rpc, emit):
                 emit(event, value=30*index+round(.3*data['value']),
                      message=f'第 {index+1} 幅 '+data['message'])
         patterns.append(generate_array(config, root/name, progress, shifted=bool(index)))
-
-    def capture(pattern, name, exposure_us):
-        folder = root/'captures'/name
-        folder.mkdir(parents=True,exist_ok=True)
-        path, raw_path = folder/(key+'.png'), folder/'raw.npy'
-        Image.fromarray(pattern).save(path)
-        payload = dict(paths={key:str(path)},capture_path=str(raw_path))
-        if exposure_us is not None:
-            payload['exposure_us'] = exposure_us
-        result = rpc(payload)
-        if result.get('error'):
-            raise ValueError(result['error'])
-        raw = np.load(result['path'],allow_pickle=False)
-        if Path(result['path']) != raw_path:
-            np.save(raw_path,raw)
-        save_capture_preview(folder,raw,config.camera_white)
-        emit('preview',kind='camera_raw',path=str(raw_path))
-        actual = result.get('exposure_us')
-        if not name.startswith('exposure_'):
-            verify_locked_exposure(exposure_us,actual)
-        return raw,actual
 
     exposure = lock_array_exposure(config,job,root,capture,patterns,emit)
     if exposure is not None:
@@ -104,6 +116,8 @@ def run_array(job, config, rpc, emit):
                    raw_shape=list(raw.shape[:2]),roi=roi,training_errors_px=training.tolist(),
                    validation_errors_px=validation.tolist(),target_validation={'passed':bool(passed)},
                    physical_um=[p.tolist() for p in physical],camera_px=[p.tolist() for p in measured])
+    if config.array_focus_scan:
+        profile['focus_distance_mm'] = getattr(config, key+'_distance_mm')
     if sparse:
         from .sparse_matching import save_matches
         for i, label in enumerate(('array', 'direction')):

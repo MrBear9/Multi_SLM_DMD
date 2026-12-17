@@ -249,33 +249,37 @@ class LiveInputs:
             self.initial_black.discard(key)
 
     def exposure_hint(self, raw, exposure, metadata=None):
-        """A passive preview indicator. Camera settings change only in a measurement."""
-        if raw is None or not any(name.startswith(tuple(ARRAYS)) for name,_ in self.tests.values()):
+        """Report full-resolution clipping independently of the worker's preview meter."""
+        if raw is None:
             return ''
         now = time.monotonic()
         if now-self.quality_time >= .8:
             from ..holography.diagnostics import gray_channel
             from ..holography.spot_detection import search_rect
             dialog = self.window.holography.dialog
-            if dialog is None:
-                return ''
+            array = dialog is not None and any(name.startswith(tuple(ARRAYS)) for name,_ in self.tests.values())
             image = gray_channel(raw)
             try:
-                x,y,w,h = search_rect(dialog.settings.search_roi,image.shape)
+                x,y,w,h = search_rect(dialog.settings.search_roi if array else None,image.shape)
             except ValueError:
                 return ' · 请重选搜索 ROI'
             image = image[y:y+h,x:x+w]
-            white = preview_white(dialog, metadata or {})
+            white = preview_white(dialog, metadata or {}, raw)
             peak = float(image.max())
             count = np.count_nonzero(image >= .99*white)
             self.quality_time = now
-            self.quality_hint = f' · 峰值 {peak:g}'
+            self.quality_hint = f' · 峰值 {peak:g}/{white:g} ({peak/white:.1%})'
             if peak > white*1.01:
                 self.quality_hint += ' · 请核对白电平'
             elif count:
                 limits = self.window.camera_parameters.get('exposure_range')
-                action = '已到最低曝光，请衰减' if limits and exposure <= limits[0]*1.01 else '请降低曝光'
-                self.quality_hint += f' · 近饱和 {count} px，{action}'
+                minimum = limits and exposure <= limits[0]*1.01
+                if array and minimum and count < .001*image.size and self.preview.dots and not any(d[2] for d in self.preview.dots):
+                    action = '最低曝光，局部削顶，点阵仍可定位'
+                else:
+                    action = '已到最低曝光，请衰减' if minimum else (
+                        '自动调节中' if (metadata or {}).get('auto') else '请降低曝光')
+                self.quality_hint += f' · 近饱和 {count/image.size:.3%}，{action}'
         return self.quality_hint
 
     def choose_test(self, key, *_):
@@ -284,11 +288,13 @@ class LiveInputs:
         actions = {menu.addAction(name): name for name in ('全黑', '全白', '棋盘格')}
         configure = None
         manual = None
+        focus = None
         if key in ('slm1','slm2'):
             menu.addSeparator()
             menus = {count: menu.addMenu(label) for count, label in ARRAY_LABELS.items()}
             for label, (count, mode) in ARRAYS.items():
                 actions[menus[count].addAction(ARRAY_METHODS[mode])] = label
+            focus = menu.addAction('自动扫描聚焦距离（连续至达标）')
             for name in HOLOGRAPHY_PATTERNS:
                 action=menu.addAction(name)
                 action.setToolTip('读取全息标定当前参数，生成目标中心的探测相位；按有效尺寸及当前偏移显示。')
@@ -300,7 +306,9 @@ class LiveInputs:
         restore = menu.addAction('恢复当前输入图像')
         restore.setEnabled(bool(w.paths[key]))
         action = menu.exec_(getattr(w, key + 'TestPatternButton').mapToGlobal(QtCore.QPoint(0, 0)))
-        if manual is not None and action == manual:
+        if focus is not None and action == focus:
+            w.guard(partial(w.holography.start, focus_key=key))
+        elif manual is not None and action == manual:
             w.guard(partial(self.choose_manual_fresnel,key))
         elif configure is not None and action == configure:
             w.guard(w.holography.open)

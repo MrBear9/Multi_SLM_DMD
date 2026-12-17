@@ -13,6 +13,11 @@ from .configuration import camera_qimage, input_path
 from .ccd_detail_view import CcdDetailView, FrameNavigator
 
 
+def acquisition_fps_text(metadata):
+    fps = metadata.get('acquisition_fps')
+    return f'采集 {fps:.1f} FPS' if fps is not None else '采集 — FPS'
+
+
 def validate_roi_document(document, frame_size, camera, capture_roi):
     """Validate completely before changing the current annotation."""
     if not isinstance(document, dict) or document.get('version') != 1 or document.get('kind') != 'ccd_roi':
@@ -41,10 +46,107 @@ def validate_roi_document(document, frame_size, camera, capture_roi):
     return roi['name'].strip(), QtCore.QRect(*values)
 
 
+class FocusReadout(QtWidgets.QFrame):
+    """Temporary distance test on the live CCD page, outside the image canvas."""
+    def __init__(self, window):
+        super().__init__(window.ccdDetailPage)
+        self.main = window
+        self.setObjectName('focusReadout')
+        self.setStyleSheet('QFrame#focusReadout {background:#102238; border-radius:8px;}')
+        layout = QtWidgets.QGridLayout(self)
+        self.target = QtWidgets.QLabel()
+        self.target.setStyleSheet('color:#d6e6fa; font:bold 23px; background:transparent;')
+        self.reading = QtWidgets.QLabel()
+        for i, label in enumerate((self.target, self.reading)):
+            label.setTextFormat(QtCore.Qt.PlainText)
+            label.setWordWrap(True)
+            layout.addWidget(label, i, 0)
+        layout.setColumnStretch(0, 1)
+        self.retry = QtWidgets.QPushButton('重新扫描')
+        self.retry.clicked.connect(lambda: window.guard(lambda: window.holography.start(focus_key=self.key)))
+        self.exit = QtWidgets.QPushButton()
+        self.exit.clicked.connect(self.stop_or_hide)
+        layout.addWidget(self.retry, 0, 1)
+        layout.addWidget(self.exit, 1, 1)
+        window.ccdDetailPageLayout.insertWidget(1, self)
+        self.hide()
+
+    def display(self, text, color='#ffffff', size=32):
+        self.reading.setStyleSheet(f'color:{color}; font:bold {size}px; background:transparent;')
+        self.reading.setText(text)
+
+    def begin(self, config):
+        w = self.main
+        self.key = config.mode
+        self.report = None
+        self.cycle = 1
+        self.distance = getattr(config, self.key+'_distance_mm')
+        self.heading = f'{self.key.upper()}  ·  目标 {self.distance:g} mm    |误差| < {config.focus_tolerance_mm:g} mm'
+        low, high = config.focus_bounds()
+        self.stage = '搜索'
+        self.target.setText(f'{self.heading}    第 1 轮 · {low:g}～{high:g} mm · 粗扫 {config.focus_coarse_step_mm:g} mm')
+        self.display('正在准备点阵与曝光…')
+        self.retry.hide()
+        self.exit.setText('停止扫描')
+        self.exit.setEnabled(True)
+        w.ccdDetailFreezeButton.setChecked(False)
+        w.mainTabWidget.setCurrentWidget(w.ccdDetailPage)
+        self.show()
+
+    def sample(self, distance, best):
+        text = f'试扫 {distance:g} mm'
+        if self.cycle > 1:
+            # Keep the last complete measurement readable while the next scan runs.
+            self.target.setText(f'{self.heading}    第 {self.cycle} 轮 · {self.stage} {distance:g} mm')
+            return
+        if best is not None:
+            text += f'    暂优 {best:g} mm    误差 {round(best-self.distance, 3):+g} mm'
+        self.display(text)
+
+    def repeat(self, report):
+        self.cycle = report['cycle'] + 1
+        self.stage = '局部追踪' if report.get('tracking') else '重新搜索'
+        self.target.setText(f'{self.heading}    第 {self.cycle} 轮 · {self.stage}')
+        if report['selected_mm'] is None:
+            self.display(report['warning'], '#ffcd75', 28)
+        else:
+            self.show_result(report, '上轮')
+
+    def show_result(self, report, label):
+        text = f"{label}    聚焦 {report['selected_mm']:g} mm    误差 {report['error_mm']:+g} mm"
+        if report.get('warning'):
+            text += '\n'+report['warning']
+        if report.get('passed'):
+            self.display(text, '#63f7a5', 40)
+        else:
+            self.display(text, '#ffcd75')
+
+    def finish(self, success, stopped, error):
+        if stopped or self.main.mainTabWidget.currentWidget() is not self.main.ccdDetailPage:
+            self.hide()
+            return
+        self.retry.show()
+        self.exit.setText('退出测试')
+        self.target.setText(f'{self.heading}    第 {self.cycle} 轮')
+        report = self.report
+        if not success:
+            self.display(error or '扫描失败，请检查全息任务日志。', '#ffb190', 26)
+        else:
+            self.show_result(report, '达标' if report['passed'] else '未达标')
+
+    def stop_or_hide(self):
+        if self.main.holography.focus_only:
+            self.exit.setEnabled(False)
+            self.main.holography.cancel()
+        else:
+            self.hide()
+
+
 class CcdDetailController(QtCore.QObject):
     def __init__(self, window):
         super().__init__(window)
         self.window = w = window
+        self.focus = FocusReadout(w)
         self.latest = self.displayed = None
         self.overview_viewport = None
         self.frozen = False
@@ -188,6 +290,7 @@ class CcdDetailController(QtCore.QObject):
         self.capture_roi = camera_roi(settings)
 
     def clear(self):
+        self.focus.hide()
         self.latest = self.displayed = None
         self.overview_viewport = None
         self.frozen = False
@@ -225,7 +328,7 @@ class CcdDetailController(QtCore.QObject):
             self.window.statusBar().showMessage('CCD 帧尺寸已变化，已清除旧 ROI；请重新标注。', 8000)
         transform = ImageTransform(**metadata.get('image_transform', {}))
         orientation_changed = transform != self.view.orientation
-        image = preview if preview is not None and transform.is_identity else camera_qimage(raw)
+        image = preview if preview is not None and transform.is_identity else camera_qimage(raw, metadata=metadata)
         self.view.dots = self.window.inputs.preview.dots
         self.view.set_image(image, transform)
         self.geometry_overlay.frame_changed()
@@ -250,6 +353,8 @@ class CcdDetailController(QtCore.QObject):
             if not self.frozen:
                 self.present_latest()
             self.update_status()
+        elif not self.window.holography.focus_only:
+            self.focus.hide()
 
     def freeze(self):
         if self.displayed is not None:
@@ -278,9 +383,9 @@ class CcdDetailController(QtCore.QObject):
         w.ccdDetailStateLabel.setText('● 已冻结 · 后台采集继续' if self.frozen else
                                     ('● 演示图像源' if w.demo else '● 实时预览'))
         metadata = self.displayed[1]
-        fps = '冻结帧' if self.frozen else w.ccdActiveAreaLabel.text()
-        status = '' if self.frozen else w.inputs.preview.status
-        w.ccdDetailFrameLabel.setText(f'帧 {metadata.get("frame_id", "—")}   /   {fps}' + status)
+        text = (f'冻结帧 {metadata.get("frame_id", "—")}' if self.frozen else
+                f'{acquisition_fps_text(metadata)}   /   {w.ccdActiveAreaLabel.text()}' + w.inputs.preview.status)
+        w.ccdDetailFrameLabel.setText(text)
 
     def view_changed(self):
         with QtCore.QSignalBlocker(self.window.ccdDetailZoomSpinBox):
@@ -355,7 +460,8 @@ class CcdDetailController(QtCore.QObject):
         if self.displayed is None:
             raise ValueError('请先连接相机并等待采集帧，再载入匹配的标注。')
         document = json.loads(Path(path).read_text(encoding='utf-8'))
-        if not isinstance(document, dict) or document.get('camera_geometry') != self.displayed[1].get('camera_geometry'):
+        from ..holography.geometry import spatial_geometry
+        if not isinstance(document, dict) or spatial_geometry(document.get('camera_geometry')) != spatial_geometry(self.displayed[1].get('camera_geometry')):
             raise ValueError('标注与当前相机分辨率 / Binning 模式不一致。')
         name, rect = validate_roi_document(document, self.frame_size, self.camera, self.capture_roi)
         self.freeze()

@@ -2139,7 +2139,59 @@
                     </property>
                    </widget>
                   </item>
-  <item row="3" column="0" colspan="6">
+  <item row="3" column="0" colspan="3">
+                   <widget class="QCheckBox" name="array_focus_scan">
+                    <property name="text"><string>标定及对准时扫描聚焦距离（固定 ±10%）</string></property>
+                    <property name="toolTip"><string>使用直接计算点阵寻找最佳焦面，再按所选方式生成正式点阵。双片对准分别扫描两片到 CCD 的距离。</string></property>
+                   </widget>
+                  </item>
+                  <item row="3" column="3">
+                   <widget class="QLabel" name="focus_tolerance_mmLabel">
+                    <property name="text"><string>聚焦测试误差阈值</string></property>
+                   </widget>
+                  </item>
+                  <item row="3" column="4" colspan="2">
+                   <widget class="QDoubleSpinBox" name="focus_tolerance_mm">
+                    <property name="toolTip"><string>仅用于 SLM 测试图案中的自动扫描。最佳聚焦距离与配置距离的绝对误差小于此值时，CCD 详情页显示绿色提示。</string></property>
+                    <property name="suffix"><string> mm</string></property>
+                    <property name="minimum"><double>0.1</double></property>
+                    <property name="maximum"><double>100</double></property>
+                    <property name="singleStep"><double>0.1</double></property>
+                    <property name="value"><double>2</double></property>
+                   </widget>
+                  </item>
+                  <item row="4" column="0">
+                   <widget class="QLabel" name="focus_range_percentLabel">
+                    <property name="text"><string>聚焦测试扫描范围</string></property>
+                   </widget>
+                  </item>
+                  <item row="4" column="1" colspan="2">
+                   <widget class="QDoubleSpinBox" name="focus_range_percent">
+                    <property name="toolTip"><string>仅用于测试图案中的自动扫描。以配置距离为中心，向两侧搜索。</string></property>
+                    <property name="prefix"><string>±</string></property>
+                    <property name="suffix"><string>%</string></property>
+                    <property name="decimals"><number>1</number></property>
+                    <property name="minimum"><double>0.1</double></property>
+                    <property name="maximum"><double>99.9</double></property>
+                    <property name="value"><double>20</double></property>
+                   </widget>
+                  </item>
+                  <item row="4" column="3">
+                   <widget class="QLabel" name="focus_coarse_step_mmLabel">
+                    <property name="text"><string>聚焦测试粗扫步长</string></property>
+                   </widget>
+                  </item>
+                  <item row="4" column="4" colspan="2">
+                   <widget class="QDoubleSpinBox" name="focus_coarse_step_mm">
+                    <property name="toolTip"><string>仅用于独立测试的初次搜索和重新定位。局部追踪会自动减小步长。</string></property>
+                    <property name="suffix"><string> mm</string></property>
+                    <property name="minimum"><double>0.1</double></property>
+                    <property name="maximum"><double>10000</double></property>
+                    <property name="singleStep"><double>0.5</double></property>
+                    <property name="value"><double>5</double></property>
+                   </widget>
+                  </item>
+  <item row="5" column="0" colspan="6">
                    <widget class="QLabel" name="geometrySearchLabel">
                     <property name="text">
                      <string>搜索：整个原始画面</string>

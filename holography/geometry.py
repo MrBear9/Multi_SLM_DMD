@@ -73,6 +73,13 @@ def roi_info(matrix, config, raw_shape):
             'mirrored': bool(np.linalg.det(jacobian) < 0)}
 
 
+def spatial_geometry(geometry):
+    """Changing RAW depth alone does not move a pixel or invalidate a marked ROI."""
+    if isinstance(geometry, dict):
+        return {k:v for k,v in geometry.items() if k != 'effective_bits'}
+    return geometry
+
+
 def geometry_hardware(hardware):
     """Geometric identity excludes only photometric camera settings.
 
@@ -82,11 +89,13 @@ def geometry_hardware(hardware):
     if not isinstance(value,dict):
         return value
     settings=value.get('settings',{})
-    for key in ('ccdExposureSpinBox','ccdGainSpinBox','ccdAutoExposureCheckBox'):
+    for key in ('ccdExposureSpinBox','ccdGainSpinBox','ccdAutoExposureCheckBox','toupcamFormatComboBox'):
         settings.pop(key,None)
     camera=value.get('camera')
     if isinstance(camera,dict):
-        for key in ('exposure','gain','auto'):
+        if 'geometry' in camera:
+            camera['geometry'] = spatial_geometry(camera['geometry'])
+        for key in ('exposure','gain','auto','effective_bits'):
             camera.pop(key,None)
     return value
 

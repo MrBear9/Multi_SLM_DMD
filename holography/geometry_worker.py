@@ -14,6 +14,7 @@ from .diagnostics import GUIDE, save_capture_preview, save_spot_diagnostics
 from .geometry_limits import probe_points, validate_probe_bandwidth, target_edge_bandwidth, LIMIT
 from .spot_detection import search_rect
 from .ring_detection import locate_ring
+from .acquisition import load_capture
 from .geometry_exposure import prepare_exposure
 
 
@@ -59,13 +60,15 @@ def run_geometry(job, config, rpc, emit):
         path = folder/(key+'.png')
         Image.fromarray(array).save(path)
         payload = {'paths':{key:str(path)},'capture_path':str(folder/'raw.npy')}
+        if name.startswith('exposure_') and not name.startswith('exposure_selection'):
+            payload['probe_roi'] = initial_roi or config.geometry_search_roi
         if exposure_override is not None:
             payload['exposure_us'] = exposure_override
         result = rpc(payload)
         if result.get('error'):
             raise RuntimeError(result['error'])
         last_exposure=result.get('exposure_us',exposure_override)
-        image = np.load(result['path'],allow_pickle=False)
+        image = load_capture(result, config)
         try:
             save_capture_preview(folder,image,config.camera_white)
         except OSError as exc:
@@ -182,7 +185,7 @@ def run_geometry(job, config, rpc, emit):
         # Other positions are checked by the detector and movement validation.
         exposure_override=prepare_exposure(auto_capture,[phases[0]],initial,limits,
             config.camera_white,config.geometry_exposure_target,
-            initial_roi or config.geometry_search_roi,record)
+            initial_roi or config.geometry_search_roi,record,config=config)
         background=capture(np.zeros(config.shape(key),np.uint8),'background_locked')
         background_path=root/'captures'/'background_locked'/'raw.npy'
         emit('geometry_exposure_locked',exposure_us=exposure_override)

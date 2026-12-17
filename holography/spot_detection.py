@@ -28,7 +28,8 @@ def search_rect(document, shape, hardware=None):
             stored = stored_identity.get(key)
             if stored != identity.get(key):
                 raise ValueError('定位搜索 ROI 的相机身份无法匹配，请重新读取第三页 ROI。')
-        if document.get('camera_geometry') != camera.get('geometry'):
+        from .geometry import spatial_geometry
+        if spatial_geometry(document.get('camera_geometry')) != spatial_geometry(camera.get('geometry')):
             raise ValueError('定位搜索 ROI 的采集分辨率或硬件 ROI 已改变，请重新读取。')
     return x,y,rw,rh
 

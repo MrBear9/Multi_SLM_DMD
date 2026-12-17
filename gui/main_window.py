@@ -28,7 +28,7 @@ from .dmd_backends import DMD_BACKENDS, selected_dmd, create_display
 from .device_task import DeviceTask
 from .configuration_sections import setup_configuration_sections
 from .camera_worker import CameraWorker, CaptureRequest
-from .ccd_detail import CcdDetailController
+from .ccd_detail import CcdDetailController, acquisition_fps_text
 from .ccd_detail_view import orientation_matrix
 from .array_preview import draw_dots
 from .toupcam_controls import ToupControls
@@ -589,6 +589,8 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self.camera_ready = True
         self.camera_parameters = dict(parameters)
+        if self.holography.dialog is not None:
+            self.holography.dialog.camera_connected(parameters)
         self.toupcam.ready(parameters)
         self.ccd_detail.start_session(parameters.get('camera', {}), self.settings or {})
         self.reset_preview_fps()
@@ -606,11 +608,14 @@ class MainWindow(QtWidgets.QMainWindow):
         fields = self.camera_field_values()
         self.on_camera_parameters(parameters)
         remembered = self.remembered_cameras.get(self.camera_memory_key())
-        if remembered and self.camera is not None:
+        if remembered:
             desired = {key: remembered[key] if self.disconnected_camera_fields.get(key) == fields[key]
                        else fields[key] for key in CAMERA_CONTROLS}
-            if any(desired[key] != parameters[key] for key in CAMERA_CONTROLS):
-                self.camera.submit('parameters', desired['exposure'], desired['gain'], desired['auto'])
+        else:
+            desired = {**parameters, 'auto': not self.demo or parameters['auto']}
+        if self.camera is not None and (desired['auto'] or any(
+                desired[key] != parameters[key] for key in CAMERA_CONTROLS)):
+            self.camera.submit('parameters', desired['exposure'], desired['gain'], desired['auto'])
         self.ccdStateLabel.setText('● 演示图像源' if self.demo else '● 已连接')
         self.update_actions()
 
@@ -631,10 +636,6 @@ class MainWindow(QtWidgets.QMainWindow):
         if key is None or not self.camera_ready:
             return
         values = {name: self.camera_parameters[name] for name in CAMERA_CONTROLS}
-        if values['auto'] and self.camera_preview_packet is not None:
-            frame = self.camera_preview_packet[1]
-            if frame.get('auto'):
-                values.update(exposure=frame['exposure'], gain=frame['gain'])
         self.remembered_cameras[key] = values
         self.ccdExposureSpinBox.setValue(values['exposure'])
         self.ccdGainSpinBox.setValue(values['gain'])
@@ -1119,6 +1120,9 @@ class MainWindow(QtWidgets.QMainWindow):
         if not checked:
             # Copy both values before the user starts editing the manual pair.
             self.sync_auto_exposure_fields(include_focused=True)
+        if self.camera_ready and not self.disconnecting and not self.automation_active:
+            self.apply_camera_parameters()
+            self.update_actions()
 
     def sync_auto_exposure_fields(self, include_focused=False):
         if self.camera_preview_packet is None or not self.camera_parameters.get('auto'):
@@ -1207,6 +1211,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.preview_fps_started_at = None
         self.preview_fps_frames = 0
         self.ccdActiveAreaLabel.setText('预览 — FPS')
+        self.ccdFrameInfoLabel.setText('采集 — FPS')
 
     def update_preview_fps(self):
         if self.preview_fps_started_at is None:
@@ -1238,6 +1243,8 @@ class MainWindow(QtWidgets.QMainWindow):
         image, metadata, raw = packet
         self.received_frames += 1
         self.camera_preview_packet = (image, metadata)
+        if metadata.get('auto') and self.camera_parameters.get('auto'):
+            self.camera_parameters.update(exposure=metadata['exposure'], gain=metadata['gain'])
         self.inputs.preview.update(self, raw, metadata)
         self.ccd_detail.receive(raw, metadata)
         self.refresh_preview('ccd')
@@ -1246,7 +1253,7 @@ class MainWindow(QtWidgets.QMainWindow):
         raw_shape = metadata.get('raw_shape', image.shape)
         self.ccdPanelInfoLabel.setText(f'采集 {raw_shape[1]} × {raw_shape[0]}' + self.inputs.preview.summary)
         self.ccdPanelInfoLabel.setToolTip(f'变换后图像：{image.shape[1]} × {image.shape[0]}' + self.inputs.preview.status)
-        self.ccdFrameInfoLabel.setText(f'帧 {metadata["frame_id"]} · 曝光 {metadata["exposure"]:g} μs · 增益 {metadata["gain"]:g}'
+        self.ccdFrameInfoLabel.setText(f'{acquisition_fps_text(metadata)} · 曝光 {metadata["exposure"]:g} μs · 增益 {metadata["gain"]:g}'
                                        + self.inputs.exposure_hint(raw,metadata["exposure"],metadata))
         self.ccdStateLabel.setText('● 演示图像源' if self.demo else '● 正在取帧')
         self.update_actions()
@@ -1271,7 +1278,7 @@ class MainWindow(QtWidgets.QMainWindow):
             # Only the overview is downsampled; captures and detail retain raw pixels.
             step = max(1, max(array.shape[:2]) // max(1, self.ccdPreviewLabel.width()*2))
             array = np.ascontiguousarray(array[::step, ::step])
-            self.images['ccd'] = camera_qimage(array)
+            self.images['ccd'] = camera_qimage(array, metadata=metadata)
             dots = self.inputs.preview.dots
             if dots:
                 # Raw pixel centres -> oriented camera frame -> overview.
@@ -1351,7 +1358,9 @@ class MainWindow(QtWidgets.QMainWindow):
         for key in DISPLAY_KEYS:
             for axis in ('X','Y'):
                 getattr(self, key + 'Offset' + axis + 'SpinBox').setEnabled(self.transform_editable(key))
-        self.ccdApplyParametersButton.setEnabled(self.camera_ready and not slm_running and not self.disconnecting and not transferring)
+        editable = not slm_running and not self.disconnecting and not transferring
+        self.ccdAutoExposureCheckBox.setEnabled(editable)
+        self.ccdApplyParametersButton.setEnabled(self.camera_ready and editable and not self.ccdAutoExposureCheckBox.isChecked())
         self.ccdCaptureButton.setEnabled(self.camera_ready and self.received_frames > 0 and not self.disconnecting and not transferring)
         self.ccdRecordButton.setEnabled(self.camera_ready and self.received_frames > 0 and not self.recording_pending and not self.disconnecting and not transferring)
         self.ccdRecordButton.setText('正在处理…' if self.recording_pending else ('停止录像' if self.recording else '开始录像'))
@@ -1408,11 +1417,17 @@ class MainWindow(QtWidgets.QMainWindow):
             event.ignore()
             return
         self.poll_timer.stop()
+        # Pending offset/preview callbacks can still read the demo images after close.
+        for timer in self.offset_timers.values():
+            timer.stop()
+        self.resize_timer.stop()
+        self.ccd_detail.geometry_overlay.timer.stop()
         self.inputs.close()
         self.preview_fps_timer.stop()
         if self.demo_directory is not None:
             self.demo_directory.cleanup()
             self.demo_directory = None
         if self.holography.dialog is not None:
+            self.holography.dialog.settings.preview_timer.stop()
             self.holography.dialog.close()
         event.accept()

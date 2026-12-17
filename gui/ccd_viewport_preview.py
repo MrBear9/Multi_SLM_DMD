@@ -73,9 +73,7 @@ class DetailViewport:
         scale = math.hypot(transform.m11(),transform.m12())*factor
         stride = max(1,int(1/max(scale,1e-8)))
         crop = np.ascontiguousarray(raw[y0:y1:stride,x0:x1:stride])
-        # Same full-frame brightness normalization as page three.
-        maximum = float(raw.max()) if raw.dtype != np.uint8 else None
-        image = camera_qimage(crop,maximum=maximum)
+        image = camera_qimage(crop, metadata=packet[1])
         painter = QtGui.QPainter(output)
         try:
             # Qt composes left to right: crop -> raw -> detail -> output.

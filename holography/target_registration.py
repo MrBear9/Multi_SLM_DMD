@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image
 
 from .config import HolographyConfig
+from .acquisition import load_capture
 from .direct_plan import phase_shape, target_amplitude
 from .geometry import corners, project, roi_info, signature
 from .lut import signature as lut_signature
@@ -144,7 +145,7 @@ def run_registration(config, root, hardware, request, emit):
     reply = request(dict(paths={config.mode:str(phase)},capture_path=str(raw_path)))
     if reply.get('error'):
         raise ValueError(reply['error'])
-    raw = np.load(reply['path'],allow_pickle=False)
+    raw = load_capture(reply, config)
     emit('preview',kind='camera_raw',path=str(raw_path))
     profile = register(ref,raw,config,hardware)
     path = root/'registration.json'

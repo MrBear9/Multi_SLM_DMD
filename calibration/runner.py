@@ -12,6 +12,7 @@ from .development import train_bundle
 from .patterns import dmd_patterns, save_gray
 from .registration import camera_map, centroid, compare_capture, fit_geometry, intensity, reference_coverage
 from ..utils.image_transforms import ImageTransform
+from ..holography.acquisition import white_level
 
 
 class CalibrationRunner:
@@ -20,6 +21,7 @@ class CalibrationRunner:
         self.settings = dict(settings)
         self.io, self.progress, self.cancelled = io, progress, cancelled
         self.counter = 0
+        self.camera_range = None
         self.panels = {}
         self.bundle_path = bundle_path
         self.report = {'version': 1, 'status': 'running', 'started_at': time.time(),
@@ -46,8 +48,16 @@ class CalibrationRunner:
         write_json(folder / 'capture.json', {'label': label, 'frames': metadata,
             'patterns': {k: str(v) for k, v in paths.items()}, 'settings': settings})
         self.counter += 1
-        if image.dtype != np.uint8:
-            raise ValueError('当前标定请将相机输出设为 bgr8 或 mono8，避免将 10/12 位容器误判为 16 位饱和阈值。')
+        if image.dtype not in (np.uint8,np.uint16):
+            raise ValueError('标定需要 8 位或 16 位无符号相机帧。')
+        white = white_level(255, metadata[0] if metadata else {}, image)
+        if self.camera_range is None:
+            self.camera_range = (image.dtype,white)
+        if self.camera_range != (image.dtype,white) or image.max() > white:
+            raise ValueError('相机位深已变化或原始信号超过有效量程，请重新标定。')
+        # Keep the original PNGs. Legacy scores use thresholds in 8-bit units.
+        if image.dtype == np.uint16:
+            return image.astype(np.float32) * (255. / white)
         return image
 
     def evaluate(self, patterns, settings, label, disabled=None):

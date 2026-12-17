@@ -25,9 +25,10 @@ class CaptureTask(QtCore.QThread):
     requested = QtCore.pyqtSignal(object)
     progress = QtCore.pyqtSignal(str)
 
-    def __init__(self, config, root, settings, parent):
+    def __init__(self, config, root, settings, payload, parent):
         super().__init__(parent)
         self.config, self.root, self.settings = config, root, settings
+        self.payload = payload
         self.result = None
         self.error = ''
 
@@ -48,7 +49,7 @@ class CaptureTask(QtCore.QThread):
                 if self.isInterruptionRequested() or time.monotonic() > batch.deadline:
                     batch.cancelled = True
                     raise InterruptedError('标定采集已取消。') if self.isInterruptionRequested() else TimeoutError('标定取帧超时。')
-            image, metadata = batch.result()
+            image, metadata = batch.result(self.config, self.payload.get('probe_roi'))
             return image, metadata, batch.frames
         return request.result
 

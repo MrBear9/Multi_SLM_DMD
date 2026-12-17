@@ -4881,6 +4881,9 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                       </property>
                       <item>
                        <widget class="QCheckBox" name="ccdAutoExposureCheckBox">
+                        <property name="toolTip">
+                         <string>勾选后立即自动调节曝光。取消勾选锁定当前值，手动修改曝光或增益后点击“应用”。</string>
+                        </property>
                         <property name="text">
                          <string>自动</string>
                         </property>

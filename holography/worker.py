@@ -21,6 +21,7 @@ if __package__ in (None, ''):
     spec.loader.exec_module(module)
 
 from .config import HolographyConfig
+from .acquisition import load_capture, sync_levels
 
 
 def emit(event_type, **values):
@@ -36,6 +37,10 @@ def run(job, rpc=None):
         from .optimized_array import optimize_array
         result, _ = optimize_array(config, Path(job['output']), emit)
         return result
+    if config.live:
+        sync_levels(config, (job.get('hardware') or {}).get('camera', {}))
+        job['config'].update(camera_white=config.camera_white, camera_dark=config.camera_dark)
+        emit('log', message=f'测量白电平 {config.camera_white:g}，按有效位深检查曝光。')
     config.validate()
     if config.geometry_profile.get('target_plane_assumption'):
         emit('log',message='警告：本次使用棋盘格映射，假设 SLM 面与目标平面 1:1 对应；绝对重建尺度及完整边缘尚未独立验证。')
@@ -115,7 +120,7 @@ def run(job, rpc=None):
         result = request(payload)
         if result.get('error'):
             raise RuntimeError(result['error'])
-        raw = np.load(result['path'], allow_pickle=False)
+        raw = load_capture(result, config)
         emit('preview', path=str(folder/'raw.npy'), kind='camera_raw')
         observed = rectify(raw, config)
         np.save(folder/'observed.npy', observed)

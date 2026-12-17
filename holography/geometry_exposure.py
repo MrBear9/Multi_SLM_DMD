@@ -2,22 +2,32 @@
 import json
 import cv2
 import numpy as np
+from .acquisition import white_level
 from .diagnostics import gray_channel
 from .spot_detection import locate_spot, search_rect
 
 
-def brightness(raw, white, roi=None):
-    image=gray_channel(raw).astype(np.float32)
-    if not np.isfinite(image).all() or image.max()>white*1.01:
-        raise ValueError('自动曝光：采集值无效或相机白电平不匹配。')
-    x,y,w,h=search_rect(roi,image.shape)
-    image=image[y:y+h,x:x+w]
-    # Suppress isolated defective pixels, but retain small real focal spots.
-    peak=float(cv2.GaussianBlur(image,(3,3),.6).max())/white
-    return peak,float(np.mean(image>=white*.99))
+class ExposureNotReady(ValueError):
+    """Light level can change while the operator is adjusting the optical path."""
 
 
-def prepare_exposure(capture, phases, current, limits, white, target, roi, record):
+def brightness(raw, white, roi=None, *, dark=0., lut=False):
+    x,y,w,h=search_rect(roi,raw.shape)
+    image=raw[y:y+h,x:x+w]
+    if lut and image.ndim == 3:
+        image = image.max(axis=2)
+    else:
+        image = gray_channel(image)
+    maximum = float(image.max())
+    if not 0 <= dark < white or not np.isfinite(image).all() or maximum>white*1.01:
+        raise ValueError(f'自动曝光：原始峰值 {maximum:g}，黑白电平 {dark:g}～{white:g}，请检查相机有效位深和采集值。')
+    # Use a neighbourhood for the signal peak, but never smooth away clipping.
+    peak = float(cv2.GaussianBlur(image.astype(np.float32,copy=False),(3,3),.6).max())
+    peak = min(peak,maximum)
+    return max(0., (peak-dark)/(white-dark)), float(np.mean(image>=white*.99))
+
+
+def prepare_exposure(capture, phases, current, limits, white, target, roi, record, *, purpose=None, dark=0., config=None):
     if not limits or len(limits)<2 or not 0<limits[0]<=limits[1]:
         raise ValueError('自动准备曝光需要 SDK 提供曝光范围；当前相机请使用手动曝光。')
     lower,upper=map(float,limits[:2])
@@ -27,58 +37,86 @@ def prepare_exposure(capture, phases, current, limits, white, target, roi, recor
         metrics=[];actual=[]
         for index,phase in enumerate(phases):
             raw,readback=capture(phase,f'exposure_{iteration:02d}_{index:02d}',exposure)
-            peak,saturated=brightness(raw,white,roi)
+            # The first capture can resolve a missing SDK depth and rescale black.
+            if config is not None:
+                white, dark = config.camera_white, config.camera_dark
+            white = white_level(white, {}, raw)
+            peak,saturated=brightness(raw,white,roi,dark=dark,lut=purpose=='lut')
             metrics.append({'peak_fraction':peak,'saturated_fraction':saturated})
             if readback is None:
                 raise ValueError('未收到实际曝光读回值，请核对采集程序。')
             actual.append(float(readback))
-        if not np.isfinite(actual).all() or min(actual)<=0 or max(actual)-min(actual)>max(1.,exposure*.01):
+        tolerance = max(1., exposure*.01)
+        if (not np.isfinite(actual).all() or min(actual)<=0 or max(actual)-min(actual)>tolerance
+                or max(abs(value-exposure) for value in actual)>tolerance):
             raise ValueError('自动曝光准备期间相机曝光读回不稳定。')
         exposure=float(np.mean(actual))
         peak=max(m['peak_fraction'] for m in metrics)
         saturated=max(m['saturated_fraction'] for m in metrics)
-        acceptable=target*.85<=peak<=min(.92,target*1.15) and saturated<.001
-        stable=stable+1 if acceptable else 0
-        record({'iteration':iteration,'exposure_us':exposure,'probes':metrics,'stable_count':stable})
+        at_floor = exposure <= lower + max(.01, lower*.001)
+        clipped = saturated >= .001
+        acceptable=target*.85<=peak<=min(.92,target*1.15) and not clipped
+        # A bright but unsaturated frame can still be measured at the SDK limit.
+        # Only dot positioning may tolerate isolated clipped cores.
+        floor_ok = (at_floor and peak >= target*.85 and
+                    ((purpose == 'array' and saturated < .001) or
+                     (purpose in ('lut', 'reference') and saturated == 0)))
+        stable = stable+1 if acceptable or floor_ok else 0
+        record({'iteration':iteration,'exposure_us':exposure,'white_level':white,'black_level':dark,
+                'probes':metrics,'stable_count':stable,'at_minimum':at_floor})
         if stable>=2:
             return exposure
-        if acceptable:
+        if acceptable or floor_ok:
             continue
         factor=float(np.clip(target/max(peak,.001),.25,4.))
-        if saturated>=.001:factor=min(factor,.7)
+        if clipped:factor=min(factor,.7)
+        # ToupTek sets exposure in whole microseconds. Never retry the same rounded value.
         proposed=float(np.clip(exposure*factor,lower,upper))
-        if abs(proposed-exposure)<max(.01,exposure*.001):
-            if (peak > min(.92,target*1.15) or saturated >= .001) and proposed == lower:
-                raise ValueError(f'已到最低曝光 {exposure:g} μs，峰值仍为满量程的 {peak:.1%}，请降低入射光强或增加衰减。')
-            raise ValueError('自动曝光已到相机允许范围仍未达到亮度目标；请检查光源/衰减或使用手动曝光。')
+        if round(proposed) == round(exposure) and proposed != exposure:
+            proposed=float(np.clip(round(exposure)+np.sign(proposed-exposure),lower,upper))
+        if abs(proposed-exposure)<.01:
+            if (peak > min(.92,target*1.15) or clipped) and proposed == lower:
+                raise ExposureNotReady(f'已到最低曝光 {exposure:g} μs，峰值 {peak:.1%}，近饱和占比 {saturated:.3%}，请降低增益或衰减入射光。')
+            raise ExposureNotReady('自动曝光已到相机允许范围仍未达到亮度目标；请检查光源/衰减或使用手动曝光。')
         exposure=proposed
-    raise ValueError('自动曝光在限定次数内未稳定；采集记录已保留，请检查光源稳定性或使用手动曝光。')
+    raise ExposureNotReady('自动曝光在限定次数内未稳定；采集记录已保留，请检查光源稳定性或使用手动曝光。')
 
 
 def lock_array_exposure(config, job, folder, capture, patterns, emit):
-    """Probe before measurement only. Always capture a new background after locking."""
-    if not config.geometry_auto_exposure:
+    """Probe and lock once per measurement stage, before collecting its data."""
+    lut = config.operation == 'lut'
+    reference = config.operation == 'alignment' and config.mode == 'dual'
+    if not (config.lut_auto_exposure if lut else config.geometry_auto_exposure):
         return None
     camera = (job.get('hardware') or {}).get('camera',{})
     limits = camera.get('exposure_range')
+    if lut and not limits:
+        emit('log', message='相机未提供曝光范围，LUT 沿用固定曝光，仍检查条纹饱和。')
+        return None
     if limits:
         ceiling = config.capture_timeout*1e6/(config.average_frames+config.discard_frames+2)
         limits = [limits[0], min(limits[1], ceiling)]
     records = []
     def record(item):
         records.append(item)
+        peak = max(m['peak_fraction'] for m in item['probes'])
+        clipped = max(m['saturated_fraction'] for m in item['probes'])
+        note = '（已到最低曝光）' if item['at_minimum'] else ''
+        emit('log', message=f"预检 {item['exposure_us']:g} μs{note}，峰值 {peak:.1%}，近饱和 {clipped:.3%}。")
         (folder/'exposure_preparation.json').write_text(json.dumps(records,indent=2), encoding='utf-8')
     exposure = prepare_exposure(capture, patterns,
         config.exposure_for(camera.get('exposure',config.geometry_exposure_us)), limits,
-        config.camera_white,config.geometry_exposure_target,config.geometry_search_roi,record)
-    emit('log',message=f'点阵锁定曝光 {exposure:g} μs，重新采集同曝光背景。')
+        config.camera_white,.65 if lut else config.geometry_exposure_target,config.lut_roi if lut else config.geometry_search_roi,
+        record, purpose='lut' if lut else 'reference' if reference else 'array', config=config)
+    label = 'LUT' if lut else 'DMD 基准和照明扫描' if reference else config.mode.upper()+' 点阵'
+    emit('log',message=f'{label}锁定曝光 {exposure:g} μs。')
     return exposure
 
 
 def verify_locked_exposure(requested, actual):
     if requested is not None and (actual is None or not np.isfinite(actual)
                                   or abs(actual-requested)>max(1.,requested*.01)):
-        raise ValueError('点阵采集期间曝光发生变化，请重新测量。')
+        raise ValueError('测量期间曝光发生变化，请重新测量。')
 
 
 class ArrayFrame:

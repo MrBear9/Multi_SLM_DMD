@@ -7,12 +7,17 @@ LIMIT = .48
 
 def alignment_probe_scale(config):
     """Fit the common alignment array inside both SLMs' sampling limits."""
-    target = (config.target_width_um, config.target_height_um)
-    if any(not math.isfinite(extent) or extent <= 0 for extent in target):
-        raise ValueError('请设置有效的目标视野宽高。')
+    return probe_scale(config.alignment_layer(key) for key in ('slm1', 'slm2'))
+
+
+def probe_scale(layers):
+    """Largest common fraction of the requested span within the phase bandwidth."""
     scale = 1.
-    for key in ('slm1', 'slm2'):
-        layer = config.alignment_layer(key)
+    for layer in layers:
+        key = layer.mode
+        target = (layer.target_width_um, layer.target_height_um)
+        if any(not math.isfinite(extent) or extent <= 0 for extent in target):
+            raise ValueError('请设置有效的目标视野宽高。')
         pitch = getattr(layer, key+'_pitch_um')
         wave_z = layer.wavelength_nm * getattr(layer, key+'_distance_mm')
         if not math.isfinite(pitch) or pitch <= 0 or not math.isfinite(wave_z) or wave_z <= 0:

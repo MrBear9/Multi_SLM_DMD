@@ -6,6 +6,9 @@ straight carrier fringes on the camera. A normal SLM image/ring is not enough.
 import json
 from pathlib import Path
 import numpy as np
+import cv2
+from .acquisition import load_capture, sync_levels
+from .geometry_exposure import lock_array_exposure, verify_locked_exposure
 from PIL import Image
 from .lut import save_profile
 from .spot_detection import search_rect
@@ -99,29 +102,71 @@ def run_lut(job, config, rpc, emit):
     root = Path(job['output']);root.mkdir(parents=True,exist_ok=True)
     grays = sorted(set(range(0,256,config.lut_gray_step))|{255})
     meter = None;rect = None;records=[];scans=[]
+    camera = (job.get('hardware') or {}).get('camera',{})
+    sync_levels(config, camera)
+    depth = None
     total = len(grays)*2
-    emit('log',message='独立 LUT：参考半区固定灰度 0，测试半区正反扫描；固定曝光。需要参考/测试光重叠形成直线干涉条纹。')
+    emit('log',message='独立 LUT 正反扫描使用同一曝光。需要参考光和测试光重叠形成直线干涉条纹。')
+    def capture(gray, name, exposure):
+        nonlocal depth
+        folder = root/'captures'/name
+        folder.mkdir(parents=True)
+        path = folder/(config.mode+'.png')
+        Image.fromarray(split_pattern(config,gray)).save(path)
+        payload = {'paths':{config.mode:str(path)},'capture_path':str(folder/'raw.npy')}
+        if name.startswith('exposure_'):
+            payload['probe_roi'] = config.lut_roi
+        if exposure is not None:
+            payload['exposure_us'] = exposure
+        response = rpc(payload)
+        if response.get('error'):
+            raise RuntimeError(response['error'])
+        raw = load_capture(response,config)
+        if raw.ndim not in (2,3):
+            raise ValueError('LUT 需要二维相机强度图。')
+        if depth is None:
+            depth = raw.dtype
+            if config.camera_dark >= config.camera_white:
+                raise ValueError('LUT 黑电平必须低于当前采集位深的白电平。')
+        elif raw.dtype != depth:
+            raise ValueError('LUT 扫描期间相机位深发生变化，请重新标定。')
+        if name.startswith('scan_') and response.get('saturated_fraction',0.) > .001:
+            raise ValueError(f"LUT 灰度 {gray} 单帧条纹 ROI 饱和 {response['saturated_fraction']:.3%}，请降低曝光或衰减入射光后重扫。")
+        emit('preview',kind='camera_raw',path=response['path'])
+        return raw, response.get('exposure_us')
+
     try:
+        exposure = lock_array_exposure(config,job,root,capture,(0,128),emit)
+        locked = exposure
         for sweep,sequence in enumerate((grays,grays[::-1])):
             measured = {}
             for gray in sequence:
-                folder = root/'captures'/f'scan_{sweep}_gray_{gray:03d}';folder.mkdir(parents=True)
-                path = folder/(config.mode+'.png')
-                Image.fromarray(split_pattern(config,gray)).save(path)
-                response = rpc({'paths':{config.mode:str(path)},'capture_path':str(folder/'raw.npy')})
-                if response.get('error'):raise RuntimeError(response['error'])
-                raw = np.load(response['path'],allow_pickle=False)
-                emit('preview',kind='camera_raw',path=str(folder/'raw.npy'))
-                if raw.ndim not in (2,3):raise ValueError('LUT 需要二维相机强度图。')
+                name = f'scan_{sweep}_gray_{gray:03d}'
+                folder = root/'captures'/name
+                raw, actual = capture(gray, name, exposure)
+                if locked is None:
+                    locked = actual
+                verify_locked_exposure(locked, actual)
                 current = search_rect(config.lut_roi,raw.shape,job.get('hardware'))
                 if rect is not None and current!=rect:raise ValueError('LUT 扫描期间 ROI 变化。')
                 rect = current;x,y,w,h = rect
-                sample = np.asarray(raw[y:y+h,x:x+w],float)
+                sample = raw[y:y+h,x:x+w]
+                if not np.isfinite(sample).all() or sample.max()>config.camera_white*1.01:
+                    raise ValueError(f'LUT 原始峰值 {sample.max():g}，请核对有效位深和白电平 {config.camera_white:g}。')
                 saturated = sample>=config.camera_white*.995
                 if saturated.ndim==3:saturated=np.any(saturated,axis=2)
                 if np.mean(saturated)>.001:
-                    raise ValueError('LUT 条纹 ROI 存在饱和，请降低曝光后重新扫描。')
+                    limits = camera.get('exposure_range')
+                    note = '已到最低曝光，请降低增益或衰减入射光' if limits and actual and actual<=limits[0] else '请调整曝光后重扫'
+                    raise ValueError(f'LUT 灰度 {gray} 条纹 ROI 饱和 {saturated.mean():.3%}，{note}。')
                 if sample.ndim==3:sample=sample.mean(axis=2)
+                if w*h > 1024**2:
+                    # Keep the entire field and carrier cycles/ROI. Saturation was checked at native size.
+                    scale = 1024/np.sqrt(w*h)
+                    size = int(w*scale), int(h*scale)
+                    sample = cv2.resize(sample.astype(np.float32), size, interpolation=cv2.INTER_AREA)
+                    if meter is None:
+                        emit('log',message=f'条纹 ROI {w}×{h}，全区域缩采样到 {size[0]}×{size[1]} 拟合。')
                 Image.fromarray(np.uint8(np.clip((sample-config.camera_dark)/(config.camera_white-config.camera_dark),0,1)*255)).save(folder/'roi.png')
                 if meter is None:
                     meter = FringeMeter(sample,config.camera_white,config.camera_dark,(config.lut_carrier_x,config.lut_carrier_y))
@@ -138,6 +183,7 @@ def run_lut(job, config, rpc, emit):
             'phase_rad':curve.tolist(),'method':'split_reference_fourier_fringe',
             'sign_source':'user_negative' if config.lut_negative else 'user_positive',
             'hardware':job.get('hardware'),'roi':config.lut_roi,'carrier_cycles':meter.carrier,
+            'locked_exposure_us':locked,'analysis_shape':list(meter.shape),'camera_white':config.camera_white,
             'gray_samples':grays,'quality':quality,'covers_2pi':bool(abs(curve[-1])>=2*np.pi),
             'scope':'global response at measured illumination/polarization; not spatially resolved'}
         save_profile(profile,root)

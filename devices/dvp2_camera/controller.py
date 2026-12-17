@@ -119,13 +119,13 @@ def frame_to_image(frame: DvpFrame, raw: np.ndarray) -> np.ndarray:
         image = cv2.cvtColor(image, cv2.COLOR_RGB2BGR)
     return image.copy()
 
-def image_for_preview(image: np.ndarray) -> np.ndarray:
+def image_for_preview(image: np.ndarray, white=None) -> np.ndarray:
     if image.dtype == np.uint8:
         preview = image
     else:
-        max_value = float(np.max(image)) if image.size else 0.0
-        scale = 255.0 / max(max_value, 1.0)
-        preview = np.clip(image.astype(np.float32) * scale, 0, 255).astype(np.uint8)
+        # RAW camera frames are unsigned. Keep the transfer fixed across the video.
+        maximum = white if white is not None else np.iinfo(image.dtype).max
+        preview = cv2.convertScaleAbs(image, alpha=255.0 / maximum)
     if preview.ndim == 2:
         preview = cv2.cvtColor(preview, cv2.COLOR_GRAY2BGR)
     return preview
@@ -151,6 +151,7 @@ class VideoRecorder:
     def __init__(self, fps: float, codec: str) -> None:
         self.fps = fps
         self.codec = codec
+        self.white_level = None
         self.writer: Optional[cv2.VideoWriter] = None
         self.path: Optional[Path] = None
 
@@ -165,8 +166,7 @@ class VideoRecorder:
         if not path.suffix:
             path = path.with_suffix(".avi")
         path.parent.mkdir(parents=True, exist_ok=True)
-        frame = image_for_preview(image)
-        height, width = frame.shape[:2]
+        height, width = image.shape[:2]
         writer = cv2.VideoWriter(
             str(path), cv2.VideoWriter_fourcc(*self.codec), self.fps, (width, height)
         )
@@ -180,7 +180,7 @@ class VideoRecorder:
 
     def write(self, image: np.ndarray) -> None:
         if self.writer is not None:
-            self.writer.write(image_for_preview(image))
+            self.writer.write(image_for_preview(image, self.white_level))
 
     def stop(self) -> None:
         if self.writer is None:

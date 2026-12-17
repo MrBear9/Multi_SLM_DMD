@@ -18,7 +18,10 @@ from ..devices.dvp2_camera import controller as camera
 from ..utils.image_transforms import ImageTransform
 from ..utils.camera_settings import selected_camera, camera_value
 from ..devices.toupcam_camera.controller import ToupCamera
+from ..holography.acquisition import white_level
 from .configuration import input_path
+
+PREVIEW_MAX_US = 100_000.
 
 
 class RealCamera:
@@ -46,6 +49,7 @@ class RealCamera:
         if not s['ccdRoiCheckBox']:
             dvp.check_status(self.api.dll.dvpSetRoiState(handle, False), 'disable ROI')
         self.session.start()
+        self.limits = self.api.exposure_limits(handle)
         return self.parameters()
 
     def parameters(self):
@@ -54,7 +58,7 @@ class RealCamera:
         return {'exposure': camera.get_exposure(self.api, handle),
                 'gain': camera.get_gain(self.api, handle),
                 'auto': self.auto_exposure,
-                'camera': dict(self.identity)}
+                'camera': dict(self.identity), **self.limits}
 
     def apply(self, exposure, gain, auto):
         handle = self.session.handle.value
@@ -69,6 +73,7 @@ class RealCamera:
         # Short SDK waits make stop/close responsive even with no incoming frames.
         frame, raw = self.session.get_frame(min(200, self.settings['ccdTimeoutSpinBox']))
         return camera.frame_to_image(frame, raw), {'frame_id': int(frame.uFrameID),
+            'effective_bits': 8 + 2 * int(frame.bits),
             'exposure': float(frame.fExposure), 'gain': float(frame.fAGain),
             'camera': dict(self.identity), 'auto': self.auto_exposure}
 
@@ -134,6 +139,40 @@ def save_capture(request, image, metadata):
             handle.write(json.dumps(entry, ensure_ascii=False) + '\n')
 
 
+def preview_exposure(raw, metadata, parameters):
+    """Return a new manual setting only when a fresh preview needs correction."""
+    exposure, gain = parameters['exposure'], parameters['gain']
+    if (abs(metadata['exposure'] - exposure) > max(1., exposure * .01)
+            or abs(metadata['gain'] - gain) > .01):
+        return  # A frame from before the last write.
+    lower, upper = parameters['exposure_range']
+    minimum_gain = parameters.get('gain_range', (gain, gain))[0]
+    white = white_level(255, metadata, raw)
+    # Retain small bright spots even on a 26 MP sensor. Ignore isolated hot pixels.
+    step = min(4, max(1, min(raw.shape[:2]) // 512))
+    sample = raw[::step, ::step, ...]
+    if sample.ndim == 3:
+        sample = sample[..., :3]  # Ignore the alpha channel in BGRA output.
+    sample = sample.flatten()
+    k = min(4, sample.size)
+    sample.partition(-k)
+    peak = float(sample[-k]) / white
+    if .52 <= peak <= .82:
+        return
+    if peak >= .99:
+        # Clipping hides the true peak. Back off quickly for a white field.
+        factor = .25 if np.count_nonzero(sample >= .99 * white) > .1 * sample.size else .65
+    else:
+        factor = min(3., .65 / max(peak, .01))
+    # Keep live preview responsive in darkness, without amplifying sensor noise.
+    target = max(lower, min(upper, PREVIEW_MAX_US, round(exposure * factor)))
+    new_gain = gain
+    if factor < 1 and target == lower:
+        new_gain = max(minimum_gain, round(gain * exposure * factor / lower, 2))
+    if target != exposure or new_gain != gain:
+        return target, new_gain
+
+
 class CameraWorker(QtCore.QThread):
     ready = QtCore.pyqtSignal(dict)
     parametersChanged = QtCore.pyqtSignal(dict)
@@ -186,6 +225,9 @@ class CameraWorker(QtCore.QThread):
         try:
             backend = self.factory(self.settings)
             parameters = backend.open()
+            preview_auto = False
+            next_meter = 0.
+            fps_start, fps_count, measured_fps = time.monotonic(), 0, None
             if self.isInterruptionRequested():
                 return
             self.ready.emit(parameters)
@@ -197,11 +239,25 @@ class CameraWorker(QtCore.QThread):
                         break
                     try:
                         if action == 'parameters':
-                            self.parametersChanged.emit(backend.apply(*args))
+                            exposure, gain, auto = args
+                            preview_auto = False
+                            limits = parameters.get('exposure_range')
+                            software = auto and bool(limits) and 0 < limits[0] <= limits[1]
+                            if software:
+                                exposure = max(limits[0], min(exposure, limits[1], PREVIEW_MAX_US))
+                                if parameters.get('gain_range'):
+                                    low, high = parameters['gain_range']
+                                    gain = max(low, min(gain, high))
+                            # Only one controller may drive the sensor at a time.
+                            parameters = backend.apply(exposure, gain, auto and not software)
+                            preview_auto = software and not parameters['auto']
+                            next_meter = 0.
+                            self.parametersChanged.emit({**parameters, 'auto': preview_auto or parameters['auto']})
                         elif action == 'calibration_parameters':
+                            preview_auto = False
                             request, exposure, gain, auto = args
                             try:
-                                request.result = backend.apply(exposure, gain, auto)
+                                parameters = request.result = backend.apply(exposure, gain, auto)
                                 self.parametersChanged.emit(request.result)
                             except Exception as exc:
                                 request.error = str(exc)
@@ -255,6 +311,7 @@ class CameraWorker(QtCore.QThread):
                             with path.open('xb'):
                                 pass
                             recorder.fps = fps
+                            recorder.white_level = white_level(255, current_metadata, current_image)
                             try:
                                 recorder.start(path, current_image)
                             except Exception:
@@ -267,6 +324,8 @@ class CameraWorker(QtCore.QThread):
                             self.recordingChanged.emit(False, str(recording_path or ''))
                             recording_path = None
                     except Exception as exc:
+                        if action == 'parameters':
+                            self.parametersChanged.emit(parameters)
                         self.warning.emit(str(exc))
                         if action.startswith('record_'):
                             self.recordingChanged.emit(recorder.active, str(recording_path or ''))
@@ -306,6 +365,24 @@ class CameraWorker(QtCore.QThread):
                             'received_at_monotonic': last_frame_at,
                             'raw_shape': list(current_raw.shape),
                             'image_transform': self.transform.as_dict()}
+                fps_count += 1
+                if last_frame_at - fps_start >= 1.:
+                    measured_fps = fps_count / (last_frame_at - fps_start)
+                    fps_start, fps_count = last_frame_at, 0
+                if (metadata.get('acquisition_fps') or 0) <= 0:
+                    metadata['acquisition_fps'] = measured_fps
+                if preview_auto:
+                    metadata['auto'] = True
+                    if last_frame_at >= next_meter and not calibration_batches:
+                        next_meter = last_frame_at + .15
+                        try:
+                            change = preview_exposure(current_raw, metadata, parameters)
+                            if change:
+                                parameters = backend.apply(*change, False)
+                        except Exception as exc:
+                            preview_auto = False
+                            self.parametersChanged.emit(parameters)
+                            self.warning.emit(f'CCD 自动曝光已停止：{exc}')
                 current_metadata = metadata
                 for batch in calibration_batches[:]:
                     calibration_metadata = {**metadata, 'calibration_raw': True,

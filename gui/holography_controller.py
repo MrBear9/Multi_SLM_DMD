@@ -18,10 +18,6 @@ from ..holography.direct_plan import phase_shape
 
 
 class HolographyCaptureTask(CaptureTask):
-    def __init__(self, config, root, settings, payload, parent):
-        super().__init__(config, root, settings, parent)
-        self.payload = payload
-
     def run(self):
         try:
             # Read back SDK state, fail if auto exposure is still enabled.
@@ -39,6 +35,9 @@ class HolographyCaptureTask(CaptureTask):
                 if abs(frame.get('gain',parameters.get('gain',1.))-parameters.get('gain',1.))>.01:
                     raise ValueError('采集帧增益与固定设置不同；原始帧已保存。')
             self.result = {'path': str(path), 'exposure_us':parameters.get('exposure')}
+            if metadata:
+                self.result['effective_bits'] = metadata[0].get('effective_bits')
+                self.result['saturated_fraction'] = max(m.get('saturated_fraction',0.) for m in metadata)
         except Exception as exc:
             self.error = str(exc)
 
@@ -63,6 +62,7 @@ class HolographyController(QtCore.QObject):
         self.geometry_result = None
         self.alignment_result = self.pending_alignment = None
         self.point_selection = None
+        self.focus_only = False
 
     @property
     def active(self):
@@ -118,11 +118,20 @@ class HolographyController(QtCore.QObject):
         if self.dialog is not None:
             self.dialog.log.appendPlainText(message)
 
-    def start(self, operation=None, *, array_count=None):
+    def start(self, operation=None, *, array_count=None, focus_key=None):
         if self.active:
             raise ValueError('请先完成当前全息任务。')
-        w, ui = self.window, self.dialog
+        w, ui = self.window, self.ensure_dialog()
+        if w.camera_ready:
+            packet = w.camera_preview_packet
+            ui.sync_camera_levels(w.camera_parameters, packet[0] if packet else None)
         config = ui.values().resolve_target_size()
+        if focus_key:
+            config = config.focus_probe(focus_key)
+            # ToupTek already flushes its queue and drops the in-flight frame after settling.
+            if w.camera_parameters.get('camera', {}).get('vendor') == 'ToupTek':
+                config.discard_frames = 0
+            operation = 'dot_array'
         if operation == 'dot_array':
             if array_count is not None:
                 config.array_count = array_count
@@ -136,11 +145,18 @@ class HolographyController(QtCore.QObject):
             config.operation = operation or config.operation
             config.geometry_profile = {}
             config.magnification_source = 'manual'
+        if config.live:
+            limits = w.camera_parameters.get('exposure_range')
+            if config.operation in ('geometry','alignment') and config.geometry_auto_exposure and not limits:
+                config.geometry_auto_exposure = False
+                self.log('相机未提供曝光范围，使用固定曝光。')
+            if config.prepares_exposure and config.stage_exposure_enabled and limits:
+                config.geometry_exposure_us = float(np.clip(config.geometry_exposure_us, *limits[:2]))
         if config.operation == 'geometry':
             from ..holography.geometry_limits import validate_probe_bandwidth
             if config.geometry_method=='dot_array':
                 from ..holography.sparse import prepare_probe
-                prepare_probe(config, shifted=True)
+                prepare_probe(config, shifted=not focus_key)
             elif config.geometry_method=='probes':
                 validate_probe_bandwidth(config)
             else:
@@ -182,9 +198,11 @@ class HolographyController(QtCore.QObject):
                 raise ValueError('请等待设备操作完成。')
             if set(config.active_slms)-set(w.devices):
                 raise ValueError('请连接所选 SLM；单层模式不要求另一片连接。')
+            # Calibration and focus captures explicitly lock the saved preview
+            # settings (or the task's own exposure) before displaying a pattern.
             if (w.camera_parameters.get('auto', True) and not config.stage_exposure_enabled
-                    and not (config.operation=='geometry' and config.geometry_auto_exposure)):
-                raise ValueError('请在主界面关闭自动曝光并应用参数。')
+                    and config.operation not in ('geometry', 'alignment', 'lut')):
+                raise ValueError('请在主界面取消勾选自动曝光。')
             self.validate_exposure(config.exposure_for(w.camera_parameters['exposure']))
             if w.network_dmd() is not None:
                 raise ValueError('首版全息回环请使用固定照明或普通 DMD，暂不管理 F4321。')
@@ -212,7 +230,6 @@ class HolographyController(QtCore.QObject):
                 validate_profile(config.geometry_profile, config, hardware=self.hardware_signature())
         if config.live:
             w.stop_device_activity()
-        self.config = config
         self.original = read_values(w) if config.live else None
         if self.original is not None:
             # Preserve SDK precision instead of rewriting rounded UI values.
@@ -222,16 +239,25 @@ class HolographyController(QtCore.QObject):
         root = Path(ui.outputPath.text().strip()).resolve() / (datetime.now().strftime('%Y%m%d_%H%M%S')+'_'+uuid4().hex[:6])
         root.mkdir(parents=True, exist_ok=False)
         self.root = root
-        self.result_path = None
-        self.geometry_result = None
-        self.alignment_result = self.pending_alignment = None
-        ui.alignmentSummary.setText('等待测量。')
         hardware = self.hardware_signature(config.exposure_for(self.original['ccdExposureSpinBox'])) if config.live else None
         job = {'config': asdict(config), 'output': str(root), 'hardware': hardware}
+        if focus_key:
+            job['focus_only'] = True
         job_path = root/'job.json'
         job_path.write_text(json.dumps(job, ensure_ascii=False, indent=2), encoding='utf-8')
         if config.live:
             self.bridge.directory = tempfile.TemporaryDirectory(prefix='holography_display_')
+        self.focus_only = bool(focus_key)
+        if focus_key:
+            self.previous_task = self.config, self.geometry_result, self.alignment_result
+            ui.hide()
+            w.ccd_detail.focus.begin(config)
+        else:
+            w.ccd_detail.focus.hide()
+            self.result_path = self.pending_alignment = None
+            ui.alignmentSummary.setText('等待测量。')
+        self.geometry_result = self.alignment_result = None
+        self.config = config
         self.stopping = self.process_done = self.received_result = False
         self.worker_error = ''
         self.exit_code = None
@@ -256,7 +282,8 @@ class HolographyController(QtCore.QObject):
         w.update_actions()
         self.log('开始；结果目录：'+str(root))
         if config.live:
-            self.log(f'本次固定曝光：{config.exposure_for(self.original["ccdExposureSpinBox"]):g} μs；任务结束恢复原曝光。')
+            label = '预检起始曝光' if config.prepares_exposure else '本次固定曝光'
+            self.log(f'{label} {config.exposure_for(self.original["ccdExposureSpinBox"]):g} μs，任务结束恢复原曝光。')
 
     def validate_exposure(self, exposure):
         limits=self.window.camera_parameters.get('exposure_range')
@@ -339,6 +366,10 @@ class HolographyController(QtCore.QObject):
             self.dialog.progress.setValue(int(message['value']))
         elif kind == 'metrics':
             self.dialog.update_metrics(message)
+        elif kind == 'focus_sample' and self.focus_only and not self.stopping:
+            self.window.ccd_detail.focus.sample(message['distance_mm'], message['best_mm'])
+        elif kind == 'focus_repeat' and self.focus_only and not self.stopping:
+            self.window.ccd_detail.focus.repeat(message)
         elif kind == 'geometry_exposure_locked':
             if self.stopping or self.process_done:
                 return
@@ -357,6 +388,12 @@ class HolographyController(QtCore.QObject):
             self.dialog.preview(message['kind'],self.safe_path(message['path']))
         elif kind == 'result':
             path = self.safe_path(message['path'])
+            if self.focus_only:
+                if path.name != 'focus_scan.json':
+                    raise ValueError('聚焦测试结果不匹配，请检查外部 worker 版本。')
+                self.window.ccd_detail.focus.report = json.loads(path.read_text(encoding='utf-8'))
+                self.received_result = True
+                return
             self.received_result = True
             if path.name == 'result.json':
                 self.result_path = path
@@ -440,8 +477,8 @@ class HolographyController(QtCore.QObject):
                     settings[field] = value
             settings['ccdExposureSpinBox']=self.config.exposure_for(settings['ccdExposureSpinBox'])
             if 'exposure_us' in message:
-                if self.config.operation != 'geometry' and not (aligning and self.config.geometry_auto_exposure):
-                    raise ValueError('当前任务不允许调整点阵曝光。')
+                if self.config.operation != 'geometry' and not self.config.prepares_exposure:
+                    raise ValueError('当前任务不允许调整曝光。')
                 exposure = float(message['exposure_us'])
                 if not np.isfinite(exposure) or exposure <= 0:
                     raise ValueError('重拍曝光无效。')
@@ -453,6 +490,8 @@ class HolographyController(QtCore.QObject):
                     settings.update({key+'RotationSpinBox':0, key+'HorizontalFlipCheckBox':False,
                                      key+'VerticalFlipCheckBox':False,key+'OffsetXSpinBox':0,key+'OffsetYSpinBox':0})
             payload = {'paths':paths,'capture_path':str(self.safe_path(message['capture_path']))}
+            if 'probe_roi' in message:
+                payload['probe_roi'] = message['probe_roi']
             task = HolographyCaptureTask(self.config,self.root,settings,payload,self)
             self.capture_task = self.bridge.task = task
             task.requested.connect(self.bridge.dispatch)
@@ -523,12 +562,12 @@ class HolographyController(QtCore.QObject):
         if had_hardware:
             try:
                 self.bridge.restore(self.original)
-                if self.window.camera is not None:
-                    self.window.camera.submit('parameters',self.original['ccdExposureSpinBox'],
-                                              self.original['ccdGainSpinBox'],self.original['ccdAutoExposureCheckBox'])
             except Exception as exc:
                 self.worker_error += '；恢复显示失败：'+str(exc)
                 success = False
+            if self.window.camera is not None:
+                self.window.camera.submit('parameters',self.original['ccdExposureSpinBox'],
+                                          self.original['ccdGainSpinBox'],self.original['ccdAutoExposureCheckBox'])
         if self.bridge.directory is not None:
             try:
                 self.bridge.directory.cleanup()
@@ -541,7 +580,15 @@ class HolographyController(QtCore.QObject):
         self.original = None
         if success and self.geometry_result is not None:
             try:
-                self.dialog.settings.show_profile(json.loads(self.geometry_result.read_text(encoding='utf-8')),self.geometry_result)
+                profile = json.loads(self.geometry_result.read_text(encoding='utf-8'))
+                if self.config.array_focus_scan and 'focus_distance_mm' in profile:
+                    field = self.config.mode+'_distance_mm'
+                    distance = profile['focus_distance_mm']
+                    if not .899*getattr(self.config,field) <= distance <= 1.101*getattr(self.config,field):
+                        raise ValueError('扫描距离超出本次范围。')
+                    getattr(self.dialog,field).setValue(distance)
+                    self.log(f'已填入验证通过的 {self.config.mode.upper()} 聚焦距离 {distance:g} mm。')
+                self.dialog.settings.show_profile(profile,self.geometry_result)
             except Exception as exc:
                 self.worker_error = '几何结果读取失败：'+str(exc)
                 success = False
@@ -564,6 +611,8 @@ class HolographyController(QtCore.QObject):
                     lines.append(f'{key.upper()}　粗移 ({cx:+d}, {cy:+d}) + 精修 ({fx:+d}, {fy:+d}) = 总补偿 ({x:+d}, {y:+d}) 面板 px　→　X {px}、Y {py}。'
                                  f'粗移后中心偏差 ({ex:+.1f}, {ey:+.1f}) CCD px，复拍残差 {row["verified_error_ccd_px"]:.2f} CCD px，'
                                  f'预计照明响应为最佳位置的 {row["relative_illumination_score"]:.1%}。')
+                    if 'focus_distance_mm' in row:
+                        lines[-1] += f' 聚焦距离 {row["focus_distance_mm"]:g} mm。'
                     if row.get('locked_exposure_us') is not None:
                         lines[-1] += f' 点阵曝光 {row["locked_exposure_us"]:g} μs。'
                     if self.config.array_count != 81:
@@ -573,6 +622,10 @@ class HolographyController(QtCore.QObject):
             except (OSError,ValueError,KeyError,TypeError) as exc:
                 self.worker_error = '无法读取对准结果：'+str(exc)
                 success = False
+        if self.focus_only:
+            self.focus_only = False
+            self.config, self.geometry_result, self.alignment_result = self.previous_task
+            self.window.ccd_detail.focus.finish(success, self.stopping, self.worker_error)
         state = 'completed' if success else 'cancelled' if self.stopping else 'failed'
         if self.root is not None:
             try:
@@ -609,7 +662,7 @@ class HolographyController(QtCore.QObject):
         for field in ('mode','wavelength_nm','gray_inverted','inter_slm_mm','slm2_distance_mm','target_width_um',
                       'target_height_um','slm1_width','slm1_height','slm2_width','slm2_height','slm1_pitch_um',
                       'slm2_pitch_um','slm1_lut_source','slm2_lut_source','lut_profiles','align_dmd_width','align_dmd_height','align_tolerance_px','align_limit','align_step','align_scan_count','array_count',
-                      'array_mode','geometry_search_roi','geometry_auto_exposure','geometry_exposure_target','camera_white'):
+                      'array_mode','geometry_search_roi','geometry_auto_exposure','geometry_exposure_target','camera_white','array_focus_scan'):
             if getattr(current,field)!=getattr(self.config,field):
                 raise ValueError('光路或参考图案参数已改变，请重新测量。')
         if (current.array_count != 81 or current.array_mode != 'direct') and any(

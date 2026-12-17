@@ -5,7 +5,7 @@ import json
 
 from PyQt5 import QtCore
 
-from ..holography.geometry import geometry_hardware, roi_info, validate_profile
+from ..holography.geometry import geometry_hardware, roi_info, spatial_geometry, validate_profile
 
 
 def geometric_identity(hardware):
@@ -90,7 +90,7 @@ class CcdGeometryOverlay(QtCore.QObject):
             for name in ('serial','model'):
                 if identity.get(name) and expected.get(name) and identity[name] != expected[name]:
                     raise ValueError('冻结帧来自另一台相机。')
-            geometry = metadata.get('camera_geometry')
+            geometry = spatial_geometry(metadata.get('camera_geometry'))
             if geometry and json.dumps(geometry,sort_keys=True) != json.dumps(camera.get('geometry'),sort_keys=True):
                 raise ValueError('当前帧与相机采集几何不一致。')
             self.target = info['quad']

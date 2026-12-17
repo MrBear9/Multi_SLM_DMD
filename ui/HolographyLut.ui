@@ -179,6 +179,13 @@
     </widget>
    </item>
    <item>
+    <widget class="QCheckBox" name="lut_auto_exposure">
+     <property name="text"><string>扫描前自动调整曝光并锁定</string></property>
+     <property name="checked"><bool>true</bool></property>
+     <property name="toolTip"><string>用灰度 0 和 128 在条纹 ROI 内预检。正反扫描使用同一曝光，任务结束恢复原值。</string></property>
+    </widget>
+   </item>
+   <item>
     <widget class="QLabel" name="lutMethodNote">
      <property name="text">
       <string>载频 X/Y 均为 0：从首帧自动选择并锁定；也可手动填写。扫描固定曝光，使用“成像与采集”中的等待/平均帧数；启用分阶段曝光时使用几何标定曝光。正反扫描验证通过后仍需手动应用。</string>

@@ -514,6 +514,8 @@ class HolographySettings(QtCore.QObject):
                 return
             raw = np.load(self.raw_path, mmap_mode='r',allow_pickle=False)
             config = u.values().resolve_target_size()
+            from ..holography.acquisition import sync_levels
+            sync_levels(config, {}, raw)
             profile = self.pending or self.profile
             if profile:
                 # A failed profile may be visualised, but never used for rectification.
