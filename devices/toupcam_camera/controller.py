@@ -53,71 +53,83 @@ class ToupCamera:
             self.call('get_SerialNumber', serial)
             self.identity = {**device, 'vendor': 'ToupTek',
                              'serial': serial.value.decode('ascii', errors='replace')}
-            resolution = s.get('toupcamResolutionComboBox', '')
-            resolutions = ['%dx%d' % tuple(r) for r in device['resolutions']]
-            if resolution and resolution not in resolutions:
-                raise ValueError('所选分辨率不在当前相机支持列表中，请重新枚举。')
-            index = resolutions.index(resolution) if resolution else 0
-            self.call('put_eSize', index)
-            self.bits = 16 if '16' in s['toupcamFormatComboBox'] else 8
-            if self.bits == 16 and self.call('get_MaxBitDepth') <= 8:
-                raise ValueError('相机不支持高于 8 位的采集，请选择 8 位输出。')
-            self.option(sdk.RAW, 1)
-            self.option(sdk.BITDEPTH, int(self.bits == 16))
-            self.option(sdk.TRIGGER, 0)
-            self.option(sdk.UPSIDE_DOWN, 0)
-            self.option(sdk.ROTATE, 0)
-            self.call('put_HFlip', 0)
-            self.call('put_VFlip', 0)
-            self.call('put_RealTime', 1)
-            hardware = s.get('toupcamHardwareBinningComboBox', '不合并（1 × 1）')
-            factor = 1 if hardware.startswith('不合并') else int(hardware[0])
-            self.configure_binning(factor)
-            software = s.get('toupcamSoftwareBinningComboBox', '不合并（1 × 1）')
-            digital = 1 if software.startswith('不合并') else int(software[0])
-            if not 1 <= digital <= 8:
-                raise ValueError('软件 Binning 倍数无效。')
-            self.option(sdk.BINNING, 1 if digital == 1 else 0x80 | digital)
-            gain = s.get('toupcamConversionGainComboBox', '保持相机当前值')
-            if gain.startswith(('LCG', 'HCG')):
-                if not device['flags'] & sdk.CG:
-                    raise ValueError('当前相机未声明支持 LCG/HCG 转换增益。')
-                self.option(sdk.CONVERSION_GAIN, int(gain.startswith('HCG')))
-            width, height = self.values('get_Size', [C.c_int]*2)
-            roi = camera_roi(s)
-            if roi:
-                x, y, rw, rh = roi
-                if min(x,y) < 0 or min(rw,rh) < 8 or any(v % 2 for v in roi) or x+rw > width or y+rh > height:
-                    raise ValueError(f'ToupTek ROI 必须为偶数、宽高至少 8，且位于 {width} × {height} 内。')
-                self.call('put_Roi', *roi)
-            else:
-                self.call('put_Roi', 0, 0, 0, 0)  # SDK full-frame reset
-            actual_roi = list(self.values('get_Roi', [C.c_uint]*4))
-            if roi and actual_roi != roi:
-                raise ValueError(f'SDK 返回的 ROI {actual_roi} 与请求 {roi} 不一致。')
-            self.size = self.values('get_FinalSize', [C.c_int]*2)
-            if min(self.size) <= 0 or self.size[0]*self.size[1] > 200_000_000:
-                raise ValueError(f'相机返回无效或过大的帧尺寸：{self.size}')
-            fourcc, depth = self.values('get_RawFormat', [C.c_uint]*2)
-            if fourcc != int.from_bytes(b'YYYY', 'little'):
-                raise ValueError('单色 RAW 格式未返回 YYYY，停止采集以避免错误解释像素。')
-            self.depth = min(depth, self.bits)
-            if not 1 <= self.depth <= self.bits:
-                raise ValueError('相机返回了无效的有效位深。')
-            self.exposure_range = self.values('get_ExpTimeRange', [C.c_uint]*3)[:2]
-            self.gain_range = tuple(v/100 for v in self.values('get_ExpoAGainRange', [C.c_ushort]*3)[:2])
-            # Record all geometry inputs. ROI annotations must not cross modes.
-            actual_index, = self.values('get_eSize', [C.c_uint])
-            self.geometry = dict(resolution_index=actual_index, hardware_binning=factor,
-                                 software_binning=digital, sensor_roi=actual_roi,
-                                 raw_size=list(self.size), effective_bits=self.depth)
-            self.buffer = np.empty((self.size[1], self.size[0]), dtype=np.uint16 if self.bits == 16 else np.uint8)
-            self.call('StartPullModeWithCallback', None, None)
-            self.started = True
-            return self.parameters()
+            return self.configure_stream(s)
         except Exception:
             self.close()
             raise
+
+    def configure_stream(self, s):
+        # Resolution and RAW depth must be set while acquisition is stopped.
+        if self.started:
+            self.call('Stop')
+            self.started = False
+        self.next_status = 0.
+        self.skip_next = False
+        self.fps = None
+        resolution = s.get('toupcamResolutionComboBox', '')
+        resolutions = ['%dx%d' % tuple(r) for r in self.identity['resolutions']]
+        if resolution and resolution not in resolutions:
+            raise ValueError('所选分辨率不在当前相机支持列表中，请重新枚举。')
+        index = resolutions.index(resolution) if resolution else 0
+        self.call('put_eSize', index)
+        self.bits = 16 if '16' in s['toupcamFormatComboBox'] else 8
+        if self.bits == 16 and self.call('get_MaxBitDepth') <= 8:
+            raise ValueError('相机不支持高于 8 位的采集，请选择 8 位输出。')
+        self.option(sdk.RAW, 1)
+        self.option(sdk.BITDEPTH, int(self.bits == 16))
+        self.option(sdk.TRIGGER, 0)
+        self.option(sdk.UPSIDE_DOWN, 0)
+        self.option(sdk.ROTATE, 0)
+        self.call('put_HFlip', 0)
+        self.call('put_VFlip', 0)
+        self.call('put_RealTime', 1)
+        hardware = s.get('toupcamHardwareBinningComboBox', '不合并（1 × 1）')
+        factor = 1 if hardware.startswith('不合并') else int(hardware[0])
+        self.configure_binning(factor)
+        software = s.get('toupcamSoftwareBinningComboBox', '不合并（1 × 1）')
+        digital = 1 if software.startswith('不合并') else int(software[0])
+        if not 1 <= digital <= 8:
+            raise ValueError('软件 Binning 倍数无效。')
+        self.option(sdk.BINNING, 1 if digital == 1 else 0x80 | digital)
+        gain = s.get('toupcamConversionGainComboBox', '保持相机当前值')
+        if gain.startswith(('LCG', 'HCG')):
+            if not self.identity['flags'] & sdk.CG:
+                raise ValueError('当前相机未声明支持 LCG/HCG 转换增益。')
+            self.option(sdk.CONVERSION_GAIN, int(gain.startswith('HCG')))
+        width, height = self.values('get_Size', [C.c_int]*2)
+        roi = camera_roi(s)
+        if roi:
+            x, y, rw, rh = roi
+            if min(x,y) < 0 or min(rw,rh) < 8 or any(v % 2 for v in roi) or x+rw > width or y+rh > height:
+                raise ValueError(f'ToupTek ROI 必须为偶数、宽高至少 8，且位于 {width} × {height} 内。')
+            self.call('put_Roi', *roi)
+        else:
+            self.call('put_Roi', 0, 0, 0, 0)  # SDK full-frame reset
+        actual_roi = list(self.values('get_Roi', [C.c_uint]*4))
+        if roi and actual_roi != roi:
+            raise ValueError(f'SDK 返回的 ROI {actual_roi} 与请求 {roi} 不一致。')
+        self.size = self.values('get_FinalSize', [C.c_int]*2)
+        if min(self.size) <= 0 or self.size[0]*self.size[1] > 200_000_000:
+            raise ValueError(f'相机返回无效或过大的帧尺寸：{self.size}')
+        fourcc, depth = self.values('get_RawFormat', [C.c_uint]*2)
+        if fourcc != int.from_bytes(b'YYYY', 'little'):
+            raise ValueError('单色 RAW 格式未返回 YYYY，停止采集以避免错误解释像素。')
+        self.depth = min(depth, self.bits)
+        if not 1 <= self.depth <= self.bits:
+            raise ValueError('相机返回了无效的有效位深。')
+        self.exposure_range = self.values('get_ExpTimeRange', [C.c_uint]*3)[:2]
+        self.gain_range = tuple(v/100 for v in self.values('get_ExpoAGainRange', [C.c_ushort]*3)[:2])
+        # Record all geometry inputs. ROI annotations must not cross modes.
+        actual_index, = self.values('get_eSize', [C.c_uint])
+        if actual_index != index:
+            raise ValueError('相机未切换到所选分辨率。')
+        self.geometry = dict(resolution_index=actual_index, hardware_binning=factor,
+                             software_binning=digital, sensor_roi=actual_roi,
+                             raw_size=list(self.size), effective_bits=self.depth)
+        self.buffer = np.empty((self.size[1], self.size[0]), dtype=np.uint16 if self.bits == 16 else np.uint8)
+        self.call('StartPullModeWithCallback', None, None)
+        self.started = True
+        return self.parameters()
 
     def configure_binning(self, factor):
         try:

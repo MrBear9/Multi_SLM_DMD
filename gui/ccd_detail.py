@@ -303,7 +303,7 @@ class CcdDetailController(QtCore.QObject):
         self.navigator.image = self.view.image_item.pixmap().toImage()
         self.navigator.update()
         self.window.ccdDetailImageSizeLabel.setText('采集尺寸  — × — px')
-        self.window.ccdDetailFrameLabel.setText('帧号 —   /   预览 — FPS')
+        self.window.ccdDetailFrameLabel.setText('采集 — FPS   /   预览 — FPS')
         self.window.ccdDetailStateLabel.setText('● 未连接 · 等待相机画面')
         self.update_actions()
 

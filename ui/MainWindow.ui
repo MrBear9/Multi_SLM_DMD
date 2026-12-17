@@ -343,14 +343,20 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                  </item>
                  <item row="2" column="1">
                   <widget class="QSpinBox" name="dmdMonitorSpinBox">
+                   <property name="toolTip">
+                    <string>自动选择唯一未被 SLM 占用的 Windows 副屏。也可以按枚举结果手动指定编号。</string>
+                   </property>
                    <property name="minimum">
-                    <number>0</number>
+                    <number>-1</number>
                    </property>
                    <property name="maximum">
                     <number>31</number>
                    </property>
                    <property name="value">
-                    <number>0</number>
+                    <number>-1</number>
+                   </property>
+                   <property name="specialValueText">
+                    <string>自动选择</string>
                    </property>
                   </widget>
                  </item>
@@ -5386,6 +5392,50 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                   <property name="wordWrap">
                    <bool>true</bool>
                   </property>
+                 </widget>
+                </item>
+               </layout>
+              </widget>
+             </item>
+             <item>
+              <widget class="QGroupBox" name="ccdDetailStreamGroupBox">
+               <property name="title"><string>相机输出</string></property>
+               <layout class="QGridLayout" name="ccdDetailStreamLayout" columnstretch="0,1">
+                <item row="0" column="0">
+                 <widget class="QLabel" name="ccdDetailResolutionLabel">
+                  <property name="text"><string>分辨率</string></property>
+                 </widget>
+                </item>
+                <item row="0" column="1">
+                 <widget class="QComboBox" name="ccdDetailResolutionComboBox">
+                  <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum></property>
+                  <property name="toolTip"><string>切换分辨率会清除旧坐标中的 ROI，请按新尺寸重新标注。</string></property>
+                 </widget>
+                </item>
+                <item row="1" column="0">
+                 <widget class="QLabel" name="ccdDetailFormatLabel">
+                  <property name="text"><string>输出数据</string></property>
+                 </widget>
+                </item>
+                <item row="1" column="1">
+                 <widget class="QComboBox" name="ccdDetailFormatComboBox">
+                  <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum></property>
+                 </widget>
+                </item>
+                <item row="2" column="0">
+                 <widget class="QLabel" name="ccdDetailPreviewRateLabel">
+                  <property name="text"><string>预览刷新率</string></property>
+                 </widget>
+                </item>
+                <item row="2" column="1">
+                 <widget class="QDoubleSpinBox" name="ccdDetailPreviewRateSpinBox">
+                  <property name="toolTip"><string>仅改变界面预览的刷新频率，实际采集 FPS 由相机提供。</string></property>
+                  <property name="keyboardTracking"><bool>false</bool></property>
+                  <property name="suffix"><string> Hz</string></property>
+                  <property name="decimals"><number>3</number></property>
+                  <property name="minimum"><double>1</double></property>
+                  <property name="maximum"><double>1000</double></property>
+                  <property name="value"><double>60</double></property>
                  </widget>
                 </item>
                </layout>

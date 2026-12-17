@@ -40,7 +40,11 @@ class RealCamera:
         self.identity = camera.camera_identity(devices[s['ccdCameraSpinBox']])
         self.session = dvp.CameraSession(self.api, s['ccdCameraSpinBox'])
         self.session.open()
+        return self.configure_stream(s)
+
+    def configure_stream(self, s):
         handle = self.session.handle.value
+        self.session.stop()
         roi = [s[name] for name in ('ccdRoiXSpinBox', 'ccdRoiYSpinBox', 'ccdRoiWidthSpinBox', 'ccdRoiHeightSpinBox')]
         camera.configure_camera(self.api, handle, Namespace(
             load_config=None, save_config=None, target_format=s['ccdFormatComboBox'],
@@ -176,6 +180,7 @@ def preview_exposure(raw, metadata, parameters):
 class CameraWorker(QtCore.QThread):
     ready = QtCore.pyqtSignal(dict)
     parametersChanged = QtCore.pyqtSignal(dict)
+    streamChanged = QtCore.pyqtSignal(dict, dict, str)
     failed = QtCore.pyqtSignal(str)
     warning = QtCore.pyqtSignal(str)
     captured = QtCore.pyqtSignal(str)
@@ -212,6 +217,45 @@ class CameraWorker(QtCore.QThread):
             self.latest = self.latest_raw = None
         return None if latest is None else (*latest, raw)
 
+    def switch_stream(self, backend, changes, previous, preview_auto):
+        """Keep the device handle and restore the previous mode if the SDK rejects a change."""
+        def start(settings):
+            mode = backend.configure_stream(settings)
+            exposure, gain = previous['exposure'], previous['gain']
+            if preview_auto:
+                lo, hi = mode['exposure_range']
+                exposure = max(lo, min(hi, exposure))
+                lo, hi = mode.get('gain_range', (gain, gain))
+                gain = max(lo, min(hi, gain))
+            result = backend.apply(exposure, gain, previous['auto'])
+            # Some drivers accept a mode but fail on the first read. Verify
+            # delivery before committing the new mode or clearing the old ROI.
+            deadline = time.monotonic() + max(2., result['exposure'] * 3e-6 + 1.)
+            while not self.isInterruptionRequested():
+                try:
+                    backend.read()
+                    break
+                except TimeoutError:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError('未收到新模式下的相机帧。')
+            backend.settings = settings
+            return result
+
+        try:
+            params = start({**backend.settings, **changes})
+            error = ''
+        except Exception as exc:
+            error = f'CCD 输出切换失败，已恢复原设置。{exc}'
+            changes = {}
+            try:
+                params = start(backend.settings)
+            except Exception as rollback:
+                raise RuntimeError(f'CCD 输出切换失败（{exc}），恢复采集失败（{rollback}）。') from rollback
+        with self.lock:
+            self.latest = self.latest_raw = None
+        self.streamChanged.emit(changes, {**params, 'auto': preview_auto or params['auto']}, error)
+        return params
+
     def run(self):
         backend = None
         recorder = camera.VideoRecorder(20, 'MJPG')
@@ -237,6 +281,16 @@ class CameraWorker(QtCore.QThread):
                         action, args = self.commands.get_nowait()
                     except queue.Empty:
                         break
+                    if action == 'stream':
+                        if recorder.active or pending or calibration_batches:
+                            self.streamChanged.emit({}, {**parameters, 'auto': preview_auto or parameters['auto']},
+                                                    '采集任务尚未结束，请稍后切换 CCD 输出。')
+                            continue
+                        parameters = self.switch_stream(backend, args[0], parameters, preview_auto)
+                        current_raw = current_image = current_metadata = None
+                        fps_start, fps_count, measured_fps = time.monotonic(), 0, None
+                        next_meter = 0.
+                        continue
                     try:
                         if action == 'parameters':
                             exposure, gain, auto = args

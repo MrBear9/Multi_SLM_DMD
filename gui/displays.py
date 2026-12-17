@@ -66,17 +66,12 @@ class DisplayAdapter:
                 size = (1920, 1080)
                 self.geometry = ((0, 1920, 3840)[('dmd', 'slm1', 'slm2').index(key)], 0, *size)
                 self.display = magic.SDKDisplay(0, 'DEMO', *self.geometry, False) if key == 'slm1' else zkwx.Monitor(0, *self.geometry, False)
-            elif key == 'dmd':
-                monitors = zkwx.enumerate_monitors()
-                index = settings['dmdMonitorSpinBox']
-                self.display = next((monitor for monitor in monitors if monitor.index == index), None)
-                if self.display is None:
-                    raise ValueError(f'DMD 显示器 {index} 不存在。')
-            elif key == 'slm2':
+            elif key in ('dmd', 'slm2'):
+                index = settings[key + 'MonitorSpinBox']
                 self.display = zkwx_images.select_monitor(zkwx.enumerate_monitors(),
-                    None if settings['slm2MonitorSpinBox'] == -1 else settings['slm2MonitorSpinBox'],
-                    occupied=occupied)
-                self.sdk = zkwx.ZhongkeTimeoutSDK(input_path(settings['slm2SdkPathEdit']))
+                    None if index == -1 else index, occupied=occupied, label=key.upper())
+                if key == 'slm2':
+                    self.sdk = zkwx.ZhongkeTimeoutSDK(input_path(settings['slm2SdkPathEdit']))
             else:
                 self.sdk = magic.HDSLM8BitSDK(input_path(settings['slm1SdkPathEdit']))
                 self.display = magic_images.select_display(self.sdk.list_displays(),

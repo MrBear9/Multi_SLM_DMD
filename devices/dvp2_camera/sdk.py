@@ -276,6 +276,11 @@ class CameraSession:
         check_status(self.api.dll.dvpStart(self.handle.value), "dvpStart")
         self.started = True
 
+    def stop(self) -> None:
+        if self.started:
+            check_status(self.api.dll.dvpStop(self.handle.value), "dvpStop")
+            self.started = False
+
     def get_frame(self, timeout_ms: int) -> tuple[DvpFrame, np.ndarray]:
         frame = DvpFrame()
         buffer_ptr = c_void_p()

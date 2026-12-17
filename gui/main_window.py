@@ -14,6 +14,8 @@ from PyQt5 import QtCore, QtGui, QtWidgets, uic
 
 from ..devices.zkwx_slm import controller as image_files
 from ..devices.zkwx_slm import sdk as zkwx
+from ..devices.zkwx_slm.controller import select_monitor
+from ..devices.magicholo_slm.controller import select_display
 from ..devices.magicholo_slm import sdk as magic
 from ..devices.magicholo_slm import controller as magic_images
 from ..devices.dvp2_camera import sdk as dvp
@@ -422,7 +424,7 @@ class MainWindow(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.information(self, '演示设备', 'DMD、SLM1、SLM2：虚拟显示区域\nCCD：合成图像源\n未访问真实 SDK。')
             return
         lines = ['编号说明：DMD / SLM2 使用 Windows monitor；SLM1 使用 SDK ID。两者按显示区域匹配，不能互换。']
-        monitors = []
+        monitors, magic_displays = [], []
         if self.f4321EnabledCheckBox.isChecked():
             lines.append(f'F4321：按配置网络地址查询 {self.f4321TargetIpEdit.text()}:{self.f4321TargetPortSpinBox.value()}；点击“连接设备”读取型号、面板尺寸并上传图像。')
         try:
@@ -442,6 +444,8 @@ class MainWindow(QtWidgets.QMainWindow):
             try:
                 api = factory(input_path(getattr(self, field).text()))
                 devices = getattr(api, method)()
+                if description == 'SLM1':
+                    magic_displays = devices
                 lines.append(f'SLM1 SDK：{len(devices)} 个显示目标（含普通显示器）' if description == 'SLM1'
                              else f'{description}：{len(devices)} 个设备')
                 for index, device in enumerate(devices):
@@ -460,6 +464,19 @@ class MainWindow(QtWidgets.QMainWindow):
             finally:
                 if api is not None:
                     api.close()
+        if self.dmdEnabledCheckBox.isChecked() and self.dmdMonitorSpinBox.value() == -1:
+            try:
+                reserved = []
+                if self.slm1EnabledCheckBox.isChecked():
+                    index = self.slm1DisplaySpinBox.value()
+                    reserved.append(select_display(magic_displays, None if index == -1 else index))
+                if self.slm2EnabledCheckBox.isChecked() and self.slm2MonitorSpinBox.value() >= 0:
+                    reserved.append(select_monitor(monitors, self.slm2MonitorSpinBox.value()))
+                chosen = select_monitor(monitors, None, label='DMD',
+                    occupied=[(m.left, m.top, m.width, m.height) for m in reserved])
+                lines.append(f'DMD 自动选择 → Windows monitor {chosen.index}')
+            except (ValueError, RuntimeError) as exc:
+                lines.append(f'DMD 自动选择待确认：{exc}')
         if self.toupcamEnabledCheckBox.isChecked():
             self.toupcam.enumerate(lines)
             return
@@ -481,8 +498,12 @@ class MainWindow(QtWidgets.QMainWindow):
         settings = self.validate()
         devices = {}
         try:
-            # Resolve the named SLM1 before selecting SLM2 from the remaining monitors.
-            for key in ('dmd', 'slm1', 'slm2'):
+            # Resolve named and explicitly assigned panels before automatic selection.
+            order = DISPLAY_KEYS
+            if (self.display_factory is create_display and not self.demo
+                    and settings['dmdEnabledCheckBox'] and settings['dmdMonitorSpinBox'] == -1):
+                order = ('slm1', 'slm2', 'dmd') if settings['slm2MonitorSpinBox'] >= 0 else ('slm1', 'dmd', 'slm2')
+            for key in order:
                 if self.device_enabled(key, settings):
                     paths = self.paths[key] if key == 'dmd' and settings['f4321EnabledCheckBox'] else []
                     if self.display_factory is create_display:
@@ -567,6 +588,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.camera = self.camera_factory(settings, self.demo, parent=self)
                 self.camera.ready.connect(self.on_camera_ready)
                 self.camera.parametersChanged.connect(self.on_camera_parameters)
+                self.camera.streamChanged.connect(self.toupcam.stream_changed)
                 self.camera.failed.connect(self.on_camera_error)
                 self.camera.warning.connect(self.on_camera_warning)
                 self.camera.captured.connect(self.on_capture)
@@ -1230,7 +1252,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.preview_fps_frames = 0
 
     def poll_camera(self):
-        if self.camera is None or self.disconnecting:
+        if self.camera is None or self.disconnecting or self.toupcam.switching:
             return
         if hasattr(self.camera, 'take_latest_with_raw'):
             packet = self.camera.take_latest_with_raw()
@@ -1358,7 +1380,13 @@ class MainWindow(QtWidgets.QMainWindow):
         for key in DISPLAY_KEYS:
             for axis in ('X','Y'):
                 getattr(self, key + 'Offset' + axis + 'SpinBox').setEnabled(self.transform_editable(key))
-        editable = not slm_running and not self.disconnecting and not transferring
+        editable = not slm_running and not self.disconnecting and not transferring and not self.toupcam.switching
+        self.ccdDetailStreamGroupBox.setEnabled(self.camera_ready and not self.disconnecting and not self.automation_active)
+        switchable = (editable and not self.recording and not self.recording_pending
+                      and not (sync_capture and self.timers['dmd'].isActive())
+                      and (bool(self.toupcam.geometry) or not self.demo))
+        self.ccdDetailResolutionComboBox.setEnabled(switchable)
+        self.ccdDetailFormatComboBox.setEnabled(switchable)
         self.ccdAutoExposureCheckBox.setEnabled(editable)
         self.ccdApplyParametersButton.setEnabled(self.camera_ready and editable and not self.ccdAutoExposureCheckBox.isChecked())
         self.ccdCaptureButton.setEnabled(self.camera_ready and self.received_frames > 0 and not self.disconnecting and not transferring)

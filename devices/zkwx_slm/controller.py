@@ -30,12 +30,12 @@ def print_monitors(monitors: list[Monitor], selected_index: int | None = None) -
         )
 
 def select_monitor(monitors: list[Monitor], requested_index: int | None,
-                   *, occupied=()) -> Monitor:
+                   *, occupied=(), label='中科微兴 SLM') -> Monitor:
     if requested_index is not None:
         match = next((monitor for monitor in monitors if monitor.index == requested_index), None)
         if match is None:
             raise ValueError(
-                f"--monitor {requested_index} is unavailable; choose from {[m.index for m in monitors]}."
+                f"{label} 显示器 {requested_index} 不存在，可用编号为 {[m.index for m in monitors]}。"
             )
         return match
     candidates = [monitor for monitor in monitors if not monitor.primary
@@ -44,11 +44,11 @@ def select_monitor(monitors: list[Monitor], requested_index: int | None,
         return candidates[0]
     if len(candidates) > 1:
         raise RuntimeError(
-            '中科微兴 SLM 自动选择存在多个未占用的副屏，请指定 Windows monitor 编号：'
+            f'{label} 自动选择存在多个未占用的副屏，请指定 Windows monitor 编号：'
             + '; '.join(f'monitor {m.index}: {m.width}x{m.height} @ ({m.left}, {m.top})' for m in candidates)
         )
     raise RuntimeError(
-        '中科微兴 SLM 没有可自动选择的未占用副屏。请检查扩展显示连接，或按设备枚举结果手动指定 Windows monitor 编号。'
+        f'{label} 没有可自动选择的未占用副屏。请检查 Windows 扩展显示和其他设备的屏幕分配。'
     )
 
 
