@@ -131,19 +131,19 @@ def run(job, rpc=None):
     seed_gray = None
     scoring = (slice(None),slice(None))
     if config.operation == 'feedback' and config.seed_result:
-        import cv2
         import hashlib
-        from .target_registration import seed_data, score_slices
-        seed_gray, intensity, reference = seed_data(config)
+        from .target_registration import seed_data, seed_record, seed_sampling, feedback_target
+        record = seed_record(config.seed_result)
+        seed_gray, intensity, reference, roi = seed_data(config,record)
+        border,pitch = seed_sampling(config,*record)
         profile = config.geometry_profile
-        border = config.score_border_px
         if profile.get('kind') == 'target_registration':
-            if hashlib.sha256(reference.tobytes()).hexdigest() != profile.get('reference_sha256'):
+            if (hashlib.sha256(reference.tobytes()).hexdigest() != profile.get('reference_sha256')
+                    or list(roi) != profile.get('target_roi',profile['reference_shape'])):
                 raise ValueError('目标图与已应用的纹理配准不符，请重新定位。')
-            border = profile['score_border_px']
-        scoring = score_slices(reference.shape,border,(config.output_height,config.output_width))
-        adapted = cv2.resize(intensity,(config.output_width,config.output_height),interpolation=cv2.INTER_AREA)
-        emit('log',message=f'从原生 8 位相位起步，使用 Direct-SGD 绿通道线性强度目标。评分四边各去掉 {border} 个参考像素。')
+        adapted,scoring = feedback_target(config,intensity,roi,border,pitch)
+        y,x = scoring
+        emit('log',message=f'从原生 8 位相位起步，使用 Direct-SGD 绿通道线性强度目标。评分网格 {x.stop-x.start}×{y.stop-y.start}。')
     elif config.operation == 'feedback' and config.geometry_profile.get('kind') == 'target_registration':
         raise ValueError('使用目标图配准回环时请选取对应的 Direct-SGD 起始结果。')
     trainer = ModelTrainer(model,config,root,job,capture,emit)

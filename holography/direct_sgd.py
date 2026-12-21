@@ -11,7 +11,7 @@ from PIL import Image
 import torch
 from torch.nn import functional as F
 
-from .direct_plan import phase_shape, sweep, target_amplitude
+from .direct_plan import center_slices, direct_target, sweep, training_shape
 from .lut import phase_to_gray
 
 
@@ -71,12 +71,14 @@ def train_point(config, target, pitch_um, p, k, method, progress):
                                config.direct_distance_mm/1000, method, device)
     generator = torch.Generator(device=device).manual_seed(config.direct_seed)
     phase = (torch.rand(target.shape, generator=generator, device=device)-.5).requires_grad_()
-    scale = target.mean().detach().clone().requires_grad_()
+    roi = center_slices(target.shape, training_shape(config))
+    reference = target[roi]
+    scale = reference.mean().detach().clone().requires_grad_()
     optimizer = torch.optim.Adam([{'params':[phase], 'lr':.008}, {'params':[scale], 'lr':.002}])
     for step in range(1, config.direct_steps+1):
         optimizer.zero_grad()
         prediction = propagate(torch.exp(1j*phase), kernel, k).abs()*scale
-        loss = F.mse_loss(prediction, target)
+        loss = F.mse_loss(prediction[roi], reference)
         loss.backward()
         optimizer.step()
         if step == 1 or step % 10 == 0 or step == config.direct_steps:
@@ -86,7 +88,7 @@ def train_point(config, target, pitch_um, p, k, method, progress):
             progress(step, value)
     with torch.no_grad():
         prediction = propagate(torch.exp(1j*phase), kernel, k).abs()*scale
-        loss = F.mse_loss(prediction,target).item()
+        loss = F.mse_loss(prediction[roi], reference).item()
         if not math.isfinite(loss):
             raise ValueError('Direct-SGD 最终损失非有限值。')
         radians = torch.remainder(phase + math.pi, 2*math.pi).cpu().numpy()
@@ -109,7 +111,7 @@ def run_direct(config, root, emit):
     total, runs = sweep(config)
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     torch.set_num_threads(min(4, torch.get_num_threads()))
-    amplitude = target_amplitude(config.target, phase_shape(config))
+    amplitude = direct_target(config.target,config)
     target_digest = hashlib.sha256(amplitude.astype('<f4',copy=False).tobytes()).hexdigest()
     preview(amplitude, root/'target.png')
     emit('preview', kind='target', path=str(root/'target.png'))
@@ -140,7 +142,7 @@ def run_direct(config, root, emit):
                             direct_start_um=float(pitch),direct_stop_um=float(pitch))
             result = folder/'result.json'
             result.write_text(json.dumps(dict(schema=1, config=asdict(point), paths={config.mode:str(phase.relative_to(folder))},
-                effective_pitch_um=float(pitch), target_amplitude_sha256=target_digest,
+                effective_pitch_um=float(pitch), target_amplitude_sha256=target_digest, target_roi=training_shape(point),
                 amplitude_mse=loss),ensure_ascii=False,indent=2),encoding='utf-8')
             rows.writerow([pitch,p,k,method,config.direct_seed,loss,copy.relative_to(root),result.relative_to(root)])
             file.flush()

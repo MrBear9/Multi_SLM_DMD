@@ -1,5 +1,5 @@
 """Designer-editable child UI; intentionally has no training-runtime imports."""
-from dataclasses import asdict, fields
+from dataclasses import asdict, fields, replace
 import json
 import math
 from pathlib import Path
@@ -102,15 +102,13 @@ class HolographyWindow(ExperimentWindow):
         self.seedBrowse.clicked.connect(lambda: self.guarded(self.browse_seed))
         self.registerTargetButton.clicked.connect(lambda: self.guarded(lambda: controller.start('registration')))
         self.inspectRegistrationButton.clicked.connect(lambda: self.guarded(self.settings.inspect_registration))
-        self.seed_result.textChanged.connect(lambda _: self.settings.preview_timer.start(150))
         self.directBrowse.clicked.connect(lambda: self.browse('target'))
         self.target.textChanged.connect(self.directTargetPath.setText)
         self.directTargetPath.textChanged.connect(self.target.setText)
         self.operation.currentIndexChanged.connect(self.select_operation_page)
         self.mode.currentIndexChanged.connect(self.log_selection)
         self.operation.currentIndexChanged.connect(self.log_selection)
-        for name in ('direct_scan','direct_full_panel','direct_start_um','direct_stop_um',
-                     'direct_step_um','direct_padding','direct_supersampling','direct_kernel',
+        for name in ('direct_step_um','direct_padding','direct_supersampling','direct_kernel',
                      'slm1_pitch_um','slm2_pitch_um','slm1_width','slm1_height','slm2_width','slm2_height','wavelength_nm'):
             control = getattr(self,name)
             if isinstance(control, QtWidgets.QCheckBox):
@@ -122,14 +120,13 @@ class HolographyWindow(ExperimentWindow):
             else:
                 signal = control.valueChanged
             signal.connect(self.update_direct_summary)
-        self.direct_full_panel.toggled.connect(lambda _: self.settings.preview_timer.start(150))
         self.useGeometrySearchRoiButton.clicked.connect(lambda: self.guarded(self.use_geometry_search_roi))
         self.clearGeometrySearchRoiButton.clicked.connect(self.clear_geometry_search_roi)
         self.fitGeometryRangeButton.clicked.connect(lambda: self.guarded(self.settings.fit_geometry_range))
         self.applyPreviewExposureButton.clicked.connect(lambda: self.guarded(controller.apply_preview_exposure))
         self.readGeometryExposureButton.clicked.connect(lambda: self.guarded(lambda: self.read_exposure('geometry_exposure_us')))
         self.readReconstructionExposureButton.clicked.connect(lambda: self.guarded(lambda: self.read_exposure('reconstruction_exposure_us')))
-        self.set_values(HolographyConfig.defaults())
+        self.set_values(replace(HolographyConfig.defaults(),array_count=0))
         self._exposure_default = True
         self.geometry_auto_exposure.clicked.connect(self.keep_exposure_choice)
         self.camera_connected(controller.window.camera_parameters)
@@ -436,17 +433,25 @@ class HolographyWindow(ExperimentWindow):
     def update_direct_summary(self, *_):
         if self.operation.currentIndex() != OPERATIONS.index('direct') or self.settings.loading:
             return
-        from ..holography.direct_plan import factors, phase_shape, sweep
+        from ..holography.direct_plan import effective_pitch, factors, phase_shape, sweep, training_shape
+        self.direct_center_roi.setEnabled(self.direct_full_panel.isChecked())
+        for field in (self.direct_roi_width,self.direct_roi_height):
+            field.setEnabled(self.direct_full_panel.isChecked() and self.direct_center_roi.isChecked())
         for name in ('direct_start_um','direct_stop_um','direct_step_um'):
             getattr(self,name).setEnabled(self.direct_scan.isChecked())
         config = self.values()
         try:
             total, _ = sweep(config)
             h,w = phase_shape(config)
-            pitch = getattr(config,config.mode+'_pitch_um')
+            rh,rw = training_shape(config)
+            if config.direct_scan and config.direct_start_um != config.direct_stop_um:
+                physical = '物理宽高随间距变化'
+            else:
+                pitch = effective_pitch(config)
+                physical = f'{rw*pitch/1000:g} × {rh*pitch/1000:g} mm · 采样 {pitch:g} μm'
             factor = max(factors(config.direct_padding,'P')) * max(factors(config.direct_supersampling,'K'))
             mib = h*w*factor**2*8/1024**2
-            self.directSummary.setText(f'{w}×{h} px · 硬件像元 {pitch:g} μm · {config.wavelength_nm:g} nm · 共 {total} 组\n'
+            self.directSummary.setText(f'相位 {w}×{h} · ROI {rw}×{rh} · {physical} · {config.wavelength_nm:g} nm · 共 {total} 组\n'
                                        f'最大 FFT {w*factor}×{h*factor}，单个复数数组 {mib:.1f} MiB，训练需要多个数组。')
         except ValueError as exc:
             self.directSummary.setText(str(exc))
@@ -474,7 +479,7 @@ class HolographyWindow(ExperimentWindow):
         for page in (self.targetDesignPage,self.cameraPage,self.geometryDesignPage,self.feedbackPage):
             visible = not direct and not (aligning and page in (self.geometryDesignPage,self.feedbackPage))
             self.settingsTabs.setTabVisible(self.settingsTabs.indexOf(page),visible)
-        self.descriptionLabel.setText('单 SLM · 绿通道 sRGB 转振幅，按相位尺寸居中裁剪目标。P、K 越大，所需显存越多。' if direct else self.source_note)
+        self.descriptionLabel.setText('单 SLM · 绿通道 sRGB 转振幅。按训练区域居中裁剪原图，不缩放。P、K 越大，所需显存越多。' if direct else self.source_note)
         self.designPreviewNotice.setVisible(not direct)
         if aligning:
             self.descriptionLabel.setText('以 DMD 中心为参考，测量两片 SLM 在当前 CCD 观察平面的横向补偿。')

@@ -16,7 +16,7 @@ from ..holography.camera import rectify
 
 CONTROLS = {
     'array_mode': ('arrayModeComboBox', ('direct', 'optimized', 'split', 'full')),
-    'array_count': ('alignmentArrayComboBox', (81, 25, 49)),
+    'array_count': ('alignmentArrayComboBox', (0, 81, 25, 49)),
     'direct_kernel': ('direct_kernel', ('legacy','fftfreq','both')),
     'slm1_lut_source': ('slm1_lut_source', ('model','ideal','measured')),
     'slm2_lut_source': ('slm2_lut_source', ('model','ideal','measured')),
@@ -54,6 +54,7 @@ class HolographySettings(QtCore.QObject):
         super().__init__(ui)
         self.ui = u = ui
         self.profile = {}
+        self.aligned = {}
         self.registration_frame = None
         self.pending = None
         self.raw_path = None
@@ -83,6 +84,13 @@ class HolographySettings(QtCore.QObject):
             signal = control.toggled if isinstance(control,QtWidgets.QCheckBox) else control.valueChanged
             signal.connect(self.manual_changed)
         u.target.textChanged.connect(lambda _: self.preview_timer.start(150))
+        for field in (u.direct_roi_width,u.direct_roi_height):
+            field.setKeyboardTracking(False)
+        for signal in (u.operation.currentIndexChanged,u.seed_result.textChanged,u.score_border_px.valueChanged,
+                       u.direct_full_panel.toggled,u.direct_center_roi.toggled,u.direct_distance_mm.valueChanged,
+                       u.direct_scan.toggled,u.direct_start_um.valueChanged,u.direct_stop_um.valueChanged,
+                       u.direct_roi_width.valueChanged,u.direct_roi_height.valueChanged):
+            signal.connect(self.roi_changed)
         u.geometryStartButton.setText('开始点阵标定')
         u.geometryStartButton.clicked.connect(lambda: u.guarded(lambda: u.controller.start('dot_array')))
         u.matchTargetPhysicalButton.clicked.connect(self.match_target_physical)
@@ -123,6 +131,7 @@ class HolographySettings(QtCore.QObject):
             self.native_pitch = min(getattr(config, k+'_pitch_um') for k in config.active_slms)
             self.registration_frame = None
             self.saved_geometry_method = config.geometry_method
+            self.aligned = {}
             self.profile = dict(config.geometry_profile)
             self.lut_profiles = copy.deepcopy(config.lut_profiles)
             self.lut_roi = copy.deepcopy(config.lut_roi)
@@ -201,6 +210,12 @@ class HolographySettings(QtCore.QObject):
             u.sensorPitchNoteLabel.setText('方形像元 · X / Y 共用' if square else
                 f'读取值：X {config.sensor_pitch_x_um:g} / Y {config.sensor_pitch_y_um:g} μm（非方形）')
             current_signature = signature(config)
+            if self.aligned and key == 'mode':
+                if any(self.profile is item for item in self.aligned.values()):
+                    self.profile = {}
+                    with QtCore.QSignalBlocker(u.magnificationSourceComboBox):
+                        u.magnificationSourceComboBox.setCurrentIndex(0)
+                self.pending = self.aligned.get(config.mode)
             if self.last_geometry_signature is not None and current_signature != self.last_geometry_signature:
                 u.mapping_confirmed.setChecked(False)
             self.last_geometry_signature = current_signature
@@ -223,9 +238,11 @@ class HolographySettings(QtCore.QObject):
             text = '请选择单片 SLM 标定。'
         else:
             try:
-                prepare_probe(config, shifted=True)
-                text = (f'完整目标 {config.target_width_um:g} × {config.target_height_um:g} μm。'
-                        '先采集整幅点阵，再用第二幅点阵核验方向。')
+                for probe in config.calibration_probes():
+                    prepare_probe(probe, shifted=bool(config.array_count))
+                text = f'完整目标 {config.target_width_um:g} × {config.target_height_um:g} μm。'
+                text += ('先采集整幅点阵，再用第二幅点阵核验方向。' if config.array_count else
+                         '25 点确定方向，49 点拟合，9×9 独立验证。')
             except ValueError as exc:
                 text = str(exc)
         self.ui.geometryRangeNote.setText(text)
@@ -313,7 +330,7 @@ class HolographySettings(QtCore.QObject):
         u.reconstructionScaleSpinBox.setEnabled(automatic)
         u.relayMagnificationSpinBox.setEnabled(u.cameraOpticalPathComboBox.currentIndex()==1)
         u.geometryStartButton.setEnabled(not running and u.mode.currentIndex()!=2 and u.cameraOpticalPathComboBox.currentIndex()!=2)
-        u.geometryStartButton.setToolTip('显示两幅 25、49 或 81 点阵并采集，自动检查方向、完整目标覆盖及定位误差。')
+        u.geometryStartButton.setToolTip('自动模式依次用 25 点定向、49 点拟合、9×9 独立验证。指定单一点数时沿用原两幅点阵流程。')
         u.geometryLoadButton.setEnabled(not running)
         u.geometrySaveButton.setEnabled(not running and bool(self.pending or self.profile))
         u.registerTargetButton.setEnabled(not running and u.mode.currentIndex()!=2)
@@ -330,6 +347,33 @@ class HolographySettings(QtCore.QObject):
     def current_hardware(self):
         w = self.ui.controller.window
         return self.ui.controller.hardware_signature() if getattr(w,'camera_ready',False) else None
+
+    def alignment_applied(self, profiles):
+        # Alignment changes the actual offsets. Never keep using a pre-shift mapping.
+        self.aligned = profiles
+        self.profile = {}
+        self.pending = self.registration_frame = None
+        with QtCore.QSignalBlocker(self.ui.magnificationSourceComboBox):
+            self.ui.magnificationSourceComboBox.setCurrentIndex(0)
+        self.ui.mapping_confirmed.setChecked(False)
+        self.ui.log.appendPlainText('两片补偿位置均已通过 81 点验证。第三页按 SLM2 显示，切换到单片可核对并应用对应标定。')
+        self.changed()
+
+    def profile_config(self):
+        """Preview the measured span before an explicit single-layer apply."""
+        c = self.ui.values().resolve_target_size()
+        if self.pending and self.pending is self.aligned.get(c.mode) and self.pending is not self.profile:
+            measured = self.pending['signature']
+            distance = c.mode+'_distance_mm'
+            c = replace(c,sizing_mode='manual',target_width_um=measured['target_width_um'],
+                        target_height_um=measured['target_height_um'],**{distance:measured[distance]})
+        return c
+
+    def roi_changed(self, *_):
+        if not self.loading:
+            self.ui.update_direct_summary()
+            self.preview_timer.start(150)
+            self.update_camera()
 
     def show_profile(self, profile, path=None):
         if profile.get('schema') not in (1,2) or profile.get('kind') not in ('holography_geometry','slm_pattern_geometry','target_registration'):
@@ -354,7 +398,7 @@ class HolographySettings(QtCore.QObject):
             u.geometryProfileComboBox.setItemText(0,'当前光路 · 未应用标定')
             return
         try:
-            config = u.values().resolve_target_size()
+            config = self.profile_config()
             checker=profile.get('kind')=='slm_pattern_geometry'
             if checker and not profile.get('target_plane_assumption'):
                 width,height=profile['panel_size_um']
@@ -366,7 +410,10 @@ class HolographySettings(QtCore.QObject):
             if profile.get('kind')=='target_registration':
                 validate_profile(profile,config,hardware=self.current_hardware())
                 u.geometryErrorDisplay.setText(f"{profile['inliers']} 个纹理内点 · 中位误差 {profile['median_error_px']:.2f} px")
-                u.geometryCoverageDisplay.setText(f"完整目标覆盖 {info['coverage']:.0%} · 评分裁边 {profile['score_border_px']} px")
+                from ..holography.target_registration import score_slices
+                shape = profile['reference_shape']
+                y,x = score_slices(shape,profile['score_border_px'],shape,profile.get('target_roi'))
+                u.geometryCoverageDisplay.setText(f"完整目标覆盖 {info['coverage']:.0%} · 评分 ROI {x.stop-x.start}×{y.stop-y.start} px")
                 state = '已应用' if profile==self.profile else '待核对并应用'
                 u.geometryStatusDisplay.setText('目标图配准 · '+state+' · 物理尺度需独立核验')
                 u.geometryProfileComboBox.setItemText(0,'目标图配准 · '+state)
@@ -387,7 +434,11 @@ class HolographySettings(QtCore.QObject):
                 u.geometryProfileComboBox.setItemText(0,'棋盘格 · '+('已应用 1:1 假设' if self.profile==profile else '待应用'))
                 return
             validate_profile(profile,config,hardware=self.current_hardware())
-            u.geometryStatusDisplay.setText('已应用实测映射' if self.profile == profile else '验证通过 · 待应用')
+            state = '已应用实测映射' if self.profile == profile else '验证通过 · 待应用'
+            if profile is self.aligned.get(config.mode) and profile is not self.profile:
+                state = (f'待应用对准结果 · 同步实测范围 {config.target_width_um:g} × {config.target_height_um:g} μm'
+                         f' 和距离 {getattr(config,config.mode+"_distance_mm"):g} mm')
+            u.geometryStatusDisplay.setText(state)
         except (ValueError,KeyError,TypeError) as exc:
             u.geometryStatusDisplay.setText(str(exc))
         u.geometryProfileComboBox.setItemText(0,'当前光路 · '+('已应用（修改参数后需核验）' if self.profile else '未应用标定'))
@@ -395,7 +446,7 @@ class HolographySettings(QtCore.QObject):
     def apply_profile(self):
         if self.ui.controller.active or self.pending is None:
             raise ValueError('请先完成或载入几何标定。')
-        config=self.ui.values().resolve_target_size()
+        config=self.profile_config()
         if self.pending.get('kind')=='slm_pattern_geometry':
             validate_pattern_profile(self.pending,config,hardware=self.current_hardware(),require_assumption=False)
             message=('将按“SLM 面与目标平面 1:1 对应”的假设应用棋盘格映射，可用于相机回环。\n'
@@ -406,6 +457,20 @@ class HolographySettings(QtCore.QObject):
             self.pending['target_plane_assumption']={'kind':'slm_target_1to1','signature':signature(config)}
             self.ui.log.appendPlainText(message)
         validate_profile(self.pending,config,hardware=self.current_hardware())
+        if self.pending is self.aligned.get(config.mode) and self.pending is not self.profile:
+            u = self.ui
+            current = u.values().resolve_target_size()
+            if (current.target_width_um,current.target_height_um) != (config.target_width_um,config.target_height_um):
+                with QtCore.QSignalBlocker(u.targetSizingModeComboBox):
+                    u.targetSizingModeComboBox.setCurrentIndex(1)
+                for name in ('target_width_um','target_height_um'):
+                    with QtCore.QSignalBlocker(getattr(u,name)):
+                        getattr(u,name).setValue(getattr(config,name))
+            distance = config.mode+'_distance_mm'
+            with QtCore.QSignalBlocker(getattr(u,distance)):
+                getattr(u,distance).setValue(getattr(config,distance))
+            self.changed()
+            validate_profile(self.pending,u.values().resolve_target_size(),hardware=self.current_hardware())
         self.profile = self.pending
         with QtCore.QSignalBlocker(self.ui.magnificationSourceComboBox):
             self.ui.magnificationSourceComboBox.setCurrentIndex(1)
@@ -418,7 +483,18 @@ class HolographySettings(QtCore.QObject):
     def load_profile(self):
         path,_ = QtWidgets.QFileDialog.getOpenFileName(self.ui,'载入几何标定','','JSON (*.json)')
         if path:
-            self.show_profile(json.loads(Path(path).read_text(encoding='utf-8')),path)
+            profile = json.loads(Path(path).read_text(encoding='utf-8'))
+            if profile.get('kind') == 'dmd_slm_alignment':
+                mode = self.ui.values().mode
+                if mode == 'dual' or profile.get('status') != 'applied':
+                    raise ValueError('请选择单片 SLM，并载入已确认补偿的对准结果。')
+                layers = {key:profile['layers'][key].get('geometry') for key in ('slm1','slm2')}
+                for key,item in layers.items():
+                    if not item or item.get('alignment_layer') != key or item['signature']['mode'] != key:
+                        raise ValueError('该对准结果不包含完整的分阶段标定。')
+                self.aligned = layers
+                profile = layers[mode]
+            self.show_profile(profile,path)
             self.ui.log.appendPlainText('已载入几何结果，核验后点击应用：'+path)
 
     def inspect_registration(self):
@@ -459,28 +535,23 @@ class HolographySettings(QtCore.QObject):
         u = self.ui
         try:
             config = u.values().resolve_target_size()
-            if config.operation == 'direct':
-                from ..holography.direct_plan import phase_shape, target_amplitude
+            if config.operation == 'direct' or (config.operation == 'feedback' and config.seed_result):
+                from ..holography.direct_plan import direct_target,training_shape
+                from ..holography.target_registration import seed_record,seed_sampling,feedback_target
                 with Image.open(config.target) as image:
                     u.inputImageSizeDisplay.setText(f'{image.width} × {image.height} px')
                     image.thumbnail((1200,1200))
                     u.pixmaps['input'] = self.pixmap(np.asarray(image.convert('L')))
                 if config.mode == 'dual':
                     raise ValueError('Direct-SGD 需要单片 SLM')
-                amplitude = target_amplitude(config.target, phase_shape(config))
-                u.pixmaps['adapted'] = self.pixmap(amplitude*255)
-                u.refresh_previews()
-                return
-            if config.operation == 'feedback' and config.seed_result:
-                from ..holography.direct_plan import phase_shape, target_amplitude
-                from ..holography.target_registration import read_seed
-                shape = phase_shape(read_seed(config.seed_result))
-                intensity = target_amplitude(config.target,shape)**2
-                with Image.open(config.target) as image:
-                    u.inputImageSizeDisplay.setText(f'{image.width} × {image.height} px')
-                    image.thumbnail((1200,1200))
-                    u.pixmaps['input'] = self.pixmap(np.asarray(image.convert('L')))
-                u.pixmaps['adapted'] = self.pixmap(intensity*255)
+                if config.operation == 'direct':
+                    adapted = direct_target(config.target,config)
+                else:
+                    source,data = seed_record(config.seed_result)
+                    border,pitch = seed_sampling(config,source,data)
+                    adapted,_ = feedback_target(config,direct_target(config.target,source)**2,
+                                               training_shape(source),border,pitch)
+                u.pixmaps['adapted'] = self.pixmap(adapted*255)
                 u.refresh_previews()
                 return
             scale=min(1.,1200/max(config.output_width,config.output_height))
@@ -495,8 +566,8 @@ class HolographySettings(QtCore.QObject):
                 u.inputImageSizeDisplay.setText(f'内置目标：{config.output_width} × {config.output_height} px')
                 u.pixmaps['input']=self.pixmap(prepare_target(preview_config)*255)
             u.pixmaps['adapted'] = self.pixmap(prepare_target(preview_config)*255)
-        except (OSError,ValueError,ZeroDivisionError):
-            u.inputImageSizeDisplay.setText('未读取到有效图像')
+        except (OSError,ValueError,ZeroDivisionError,TypeError,KeyError) as exc:
+            u.inputImageSizeDisplay.setText(str(exc) if isinstance(exc,ValueError) else '未读取到有效图像')
             u.pixmaps.pop('input',None)
             u.pixmaps.pop('adapted',None)
         u.refresh_previews()
@@ -512,8 +583,9 @@ class HolographySettings(QtCore.QObject):
         try:
             if self.raw_path is None:
                 return
+            u.pixmaps.pop('raw',None)
             raw = np.load(self.raw_path, mmap_mode='r',allow_pickle=False)
-            config = u.values().resolve_target_size()
+            config = self.profile_config()
             from ..holography.acquisition import sync_levels
             sync_levels(config, {}, raw)
             profile = self.pending or self.profile
@@ -529,12 +601,18 @@ class HolographySettings(QtCore.QObject):
             signal = raw[...,1] if raw.ndim==3 else raw
             stride = max(1,int(np.ceil(max(signal.shape)/1200)))
             pixmap = self.pixmap(signal[::stride,::stride]/max(config.camera_white,1)*255).toImage().convertToFormat(QtGui.QImage.Format_RGB32)
+            notes = []
             if u.showTargetRoiCheckBox.isChecked():
                 overlays=[(info['quad'],'#ff3030',QtCore.Qt.SolidLine)]
-                if profile and profile.get('kind')=='target_registration' and profile['score_border_px']:
-                    from ..holography.target_registration import score_quad
-                    overlays.append((score_quad(matrix,config,profile['reference_shape'],profile['score_border_px']),
-                                     '#00cc88',QtCore.Qt.DashLine))
+                if profile:
+                    from ..holography.target_registration import training_quad
+                    try:
+                        score = training_quad(profile,config,notes=notes)
+                    except (ValueError,OSError,KeyError,TypeError) as exc:
+                        notes.append(str(exc))
+                        score = None
+                    if score is not None:
+                        overlays.append((score,'#00cc88',QtCore.Qt.DashLine))
                 if config.show_observation_fov:
                     try:
                         outer=roi_info(matrix if profile else observation_matrix(config),replace(config,
@@ -563,7 +641,7 @@ class HolographySettings(QtCore.QObject):
                 finally:
                     painter.end()
             u.pixmaps['raw'] = QtGui.QPixmap.fromImage(pixmap)
-            u.cameraPreview.setToolTip('红框：目标 ROI；橙色虚线：外围观察视野；蓝色虚线：标定探测范围。外围倍率不改变训练目标或映射。')
+            u.cameraPreview.setToolTip('红框为标定目标，绿框为训练或评分 ROI，橙框为外围视野，蓝框为标定探测范围。'+' · '.join(notes))
             if profile and profile.get('kind')=='slm_pattern_geometry':
                 u.cameraPreview.setToolTip('红框：棋盘格推算的区域；橙色虚线：外围观察视野；蓝色虚线：实测角点范围。用于回环时采用目标平面 1:1 假设。')
             if u.cameraDesignViewComboBox.currentIndex()==2:

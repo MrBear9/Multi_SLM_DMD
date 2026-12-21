@@ -5501,10 +5501,10 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
              <item>
               <widget class="QGroupBox" name="ccdDetailCalibrationGroupBox">
                <property name="title"><string>全息标定区域</string></property>
-               <property name="toolTip"><string>应用全息几何标定后同步显示。外围倍率沿用全息窗口；此处显示开关独立，不改变目标尺寸、手动标注或硬件采集 ROI。</string></property>
+               <property name="toolTip"><string>标定验证通过后自动显示。箭头为目标坐标正方向，角度以原始 CCD 为准。仅用于显示，不改变原图、手动标注或采集 ROI。</string></property>
                <layout class="QVBoxLayout" name="ccdDetailCalibrationLayout">
                 <item><layout class="QHBoxLayout" name="ccdDetailCalibrationChecks">
-                 <item><widget class="QCheckBox" name="ccdDetailCalibrationTargetCheckBox"><property name="text"><string>目标 ROI</string></property><property name="checked"><bool>true</bool></property></widget></item>
+                 <item><widget class="QCheckBox" name="ccdDetailCalibrationTargetCheckBox"><property name="text"><string>方向和目标 ROI</string></property><property name="checked"><bool>true</bool></property></widget></item>
                  <item><widget class="QCheckBox" name="ccdDetailCalibrationFovCheckBox"><property name="text"><string>外围视野</string></property><property name="checked"><bool>true</bool></property></widget></item>
                 </layout></item>
                 <item><layout class="QHBoxLayout" name="ccdDetailCalibrationButtons">
@@ -5512,6 +5512,7 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                  <item><widget class="QPushButton" name="ccdDetailCalibrationFovButton"><property name="text"><string>定位视野</string></property></widget></item>
                 </layout></item>
                 <item><widget class="QLabel" name="ccdDetailCalibrationStatusLabel"><property name="text"><string>未应用全息标定</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+                <item><widget class="QLabel" name="ccdDetailRectifiedPreview"><property name="alignment"><set>Qt::AlignCenter</set></property><property name="toolTip"><string>目标 ROI 校正预览，+X 向右，+Y 向下</string></property></widget></item>
                </layout>
               </widget>
              </item>

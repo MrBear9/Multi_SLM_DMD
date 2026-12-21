@@ -17,6 +17,9 @@ class HolographyConfig:
     direct_steps: int = 500
     direct_seed: int = 42
     direct_full_panel: bool = True
+    direct_center_roi: bool = False  # Historical jobs without this key used the entire field.
+    direct_roi_width: int = 1600
+    direct_roi_height: int = 880
     direct_distance_mm: float = 200.
     target: str = ''
     target_kind: str = 'file'
@@ -87,7 +90,7 @@ class HolographyConfig:
     relay_magnification: float = 1.
     magnification_source: str = 'manual'
     geometry_mapping: str = 'affine'
-    array_count: int = 81
+    array_count: int = 81  # 0 selects staged calibration. Historical jobs keep their single pattern.
     array_mode: str = 'direct'  # direct, optimized, split (frozen center), full
     geometry_method: str = 'probes'
     checker_cell_px: int = 64
@@ -159,7 +162,7 @@ class HolographyConfig:
     @classmethod
     def defaults(cls, mode='slm1'):
         """Fresh hardware setup. from_dict keeps the historical missing-field defaults."""
-        config = cls(mode=mode, sizing_mode='reference', layered_sampling=True, auto_grid_size=True, slm1_distance_mm=200.,
+        config = cls(mode=mode, direct_center_roi=True, sizing_mode='reference', layered_sampling=True, auto_grid_size=True, slm1_distance_mm=200.,
                      output_width=640, output_height=640, checker_cell_px=32, geometry_method='dot_array')
         config.resolve_target_size()
         config.geometry_width_um, config.geometry_height_um = config.reference_size()
@@ -321,7 +324,7 @@ class HolographyConfig:
         return self
 
     def alignment_layer(self, key):
-        distance = self.inter_slm_mm + self.slm2_distance_mm
+        distance = self.inter_slm_mm + self.slm2_distance_mm if key == 'slm1' else self.slm1_distance_mm
         return replace(self, mode=key, slm1_distance_mm=distance)
 
     def focus_bounds(self):
@@ -340,6 +343,8 @@ class HolographyConfig:
     def focus_probe(self, key):
         """Use one fixed probe span throughout the independent distance test."""
         from .geometry_limits import check_array_sampling, probe_scale
+        if self.array_count == 0:
+            return replace(self,array_count=81).focus_probe(key)
         layer = self.alignment_layer(key) if self.mode == 'dual' else replace(self, mode=key).resolve_target_size()
         nearest, farthest = layer.focus_bounds()
         if self.array_count == 81:
@@ -358,18 +363,27 @@ class HolographyConfig:
     def alignment_probe(self, key):
         from .geometry_limits import alignment_probe_scale
         scale = alignment_probe_scale(self)
+        # The measured span must round-trip through the single-layer µm controls.
+        def span(size):
+            value = size*scale
+            return math.floor(value*1000)/1000 if self.array_count == 0 and scale < 1 else value
         return replace(self.alignment_layer(key),
                        sampling_um=self.propagation_pitch(key),
                        geometry_tolerance=self.align_tolerance_px,
-                       target_width_um=self.target_width_um * scale,
-                       target_height_um=self.target_height_um * scale)
+                       target_width_um=span(self.target_width_um),
+                       target_height_um=span(self.target_height_um))
+
+    def calibration_probes(self):
+        if type(self.array_count) is not int or self.array_count not in (0,25,49,81):
+            raise ValueError('请选择自动分阶段标定或 25、49、81 点。')
+        if self.array_count:
+            return (self,)
+        return tuple(replace(self,array_count=n) for n in (25,49,81))
 
     def validate_alignment(self):
         from .sparse import prepare_probe
         if self.array_mode == 'full':
             raise ValueError('全幅联合优化没有试移余量，完整对准请选择分区或有效区模式。')
-        if type(self.array_count) is not int or self.array_count not in (25, 49, 81):
-            raise ValueError('精对准点阵请选择 25、49 或 81 点。')
         if type(self.align_scan_count) is not int or not 3 <= self.align_scan_count <= 15:
             raise ValueError('照明扫描每轴分区数应为 3～15。')
         if self.mode != 'dual' or self.camera_optical_path == 'unsupported':
@@ -383,7 +397,8 @@ class HolographyConfig:
         if not .05 <= self.align_tolerance_px <= 20:
             raise ValueError('请设置有效的 CCD 验证误差限值（0.05～20 px）。')
         for key in ('slm1','slm2'):
-            prepare_probe(self.alignment_probe(key))
+            for probe in self.alignment_probe(key).calibration_probes():
+                prepare_probe(probe)
 
     def validate(self):
         from .lut import validate_settings

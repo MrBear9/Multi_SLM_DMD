@@ -78,26 +78,24 @@ class HolographyController(QtCore.QObject):
             self.dialog = HolographyWindow(self)
         return self.dialog
 
-    def phase_test_config(self, key, probe, config=None):
+    def phase_test_config(self, key, probe):
         if key not in ('slm1','slm2'):
             raise ValueError('全息探测相位仅用于 SLM。')
         # Read current edits, including unsaved parameters, without changing the
         # selected mode/operation or requiring a target image and training Python.
-        config = config or self.ensure_dialog().values()
-        if probe == 'alignment_array':
-            # Complete alignment resolves the target field in dual mode before
-            # selecting a panel, including when SLM1 supplies the reference size.
-            return replace(config, mode='dual').resolve_target_size().alignment_probe(key)
-        return replace(config,mode=key,geometry_probe=probe)
+        return replace(self.ensure_dialog().values(), mode=key, geometry_probe=probe)
 
     def array_test_config(self, key, count, method):
+        from ..holography.geometry_limits import probe_scale
         settings = self.ensure_dialog().values()
-        # The regular probe keeps its historical dual-path scale. Single-panel
-        # asymmetric tests use the selected panel's own target and distance.
-        if count == 81 or settings.operation == 'alignment':
-            probe = self.phase_test_config(key, 'alignment_array', settings)
+        # Only complete alignment needs a common span across both panels.
+        if settings.operation == 'alignment':
+            probe = replace(settings, mode='dual').resolve_target_size().alignment_probe(key)
         else:
             probe = replace(settings, mode=key).resolve_target_size()
+            scale = probe_scale([probe])
+            probe.target_width_um *= scale
+            probe.target_height_um *= scale
         pitch = (settings.propagation_pitch(key) if key in settings.active_slms
                  else getattr(settings, key+'_pitch_um'))
         # Serialize only inputs that can affect this phase. Changing camera
@@ -156,7 +154,8 @@ class HolographyController(QtCore.QObject):
             from ..holography.geometry_limits import validate_probe_bandwidth
             if config.geometry_method=='dot_array':
                 from ..holography.sparse import prepare_probe
-                prepare_probe(config, shifted=not focus_key)
+                for probe in config.calibration_probes():
+                    prepare_probe(probe, shifted=bool(config.array_count and not focus_key))
             elif config.geometry_method=='probes':
                 validate_probe_bandwidth(config)
             else:
@@ -600,7 +599,9 @@ class HolographyController(QtCore.QObject):
                 if (result.get('array_count', 81) != self.config.array_count
                         or result.get('array_mode') != self.config.array_mode):
                     raise ValueError('精修点阵与任务设置不符，请检查外部 worker 版本。')
-                lines = [f'DMD 9×9 基准 · SLM 精修与复拍 {self.config.array_count} 点']
+                staged = self.config.array_count == 0
+                label = '25 点粗标 → 49 点精标 → 9×9 验证' if staged else f'精修与复拍 {self.config.array_count} 点'
+                lines = ['DMD 9×9 基准 · SLM '+label]
                 for key in ('slm1','slm2'):
                     row = result['layers'][key]
                     x,y = row['delta_panel_px']
@@ -615,7 +616,11 @@ class HolographyController(QtCore.QObject):
                         lines[-1] += f' 聚焦距离 {row["focus_distance_mm"]:g} mm。'
                     if row.get('locked_exposure_us') is not None:
                         lines[-1] += f' 点阵曝光 {row["locked_exposure_us"]:g} μs。'
-                    if self.config.array_count != 81:
+                    if staged:
+                        if row['geometry'].get('stages') != [25,49,81]:
+                            raise ValueError('缺少分阶段标定记录，请检查外部 worker 版本。')
+                        lines[-1] += f' 精标 {row["verified_matched"]}/49 点，81 点最大误差 {row["verification_max_px"]:.2f} px。'
+                    elif self.config.array_count != 81:
                         lines[-1] += f' 复拍匹配 {row["verified_matched"]}/{self.config.array_count} 点。'
                 self.dialog.alignmentSummary.setText('\n'.join(lines))
                 self.pending_alignment = result
@@ -659,7 +664,7 @@ class HolographyController(QtCore.QObject):
         if geometry_hardware(result['hardware']) != geometry_hardware(self.hardware_signature()):
             raise ValueError('设备、原偏移或显示设置已改变，请重新测量。')
         current = self.dialog.values().resolve_target_size()
-        for field in ('mode','wavelength_nm','gray_inverted','inter_slm_mm','slm2_distance_mm','target_width_um',
+        for field in ('mode','wavelength_nm','gray_inverted','inter_slm_mm','slm1_distance_mm','slm2_distance_mm','target_width_um',
                       'target_height_um','slm1_width','slm1_height','slm2_width','slm2_height','slm1_pitch_um',
                       'slm2_pitch_um','slm1_lut_source','slm2_lut_source','lut_profiles','align_dmd_width','align_dmd_height','align_tolerance_px','align_limit','align_step','align_scan_count','array_count',
                       'array_mode','geometry_search_roi','geometry_auto_exposure','geometry_exposure_target','camera_white','array_focus_scan'):
@@ -684,6 +689,19 @@ class HolographyController(QtCore.QObject):
                         or not control.minimum()<=value<=control.maximum()):
                     raise ValueError('原偏移或建议值无效，请重新测量。')
                 changes[field] = value
+        profiles = {}
+        if current.array_count == 0:
+            from ..holography.geometry import validate_profile
+            expected = self.hardware_signature()
+            expected['settings'].update(changes)
+            for key,row in result['layers'].items():
+                layer = current.alignment_probe(key)
+                if current.array_focus_scan:
+                    if not .899*getattr(layer,key+'_distance_mm') <= row['focus_distance_mm'] <= 1.101*getattr(layer,key+'_distance_mm'):
+                        raise ValueError('对准测距结果超出扫描范围。')
+                    setattr(layer,key+'_distance_mm',row['focus_distance_mm'])
+                profiles[key] = row['geometry']
+                validate_profile(profiles[key],layer,hardware=expected)
         def fields(values):
             for field in changes:
                 widget = getattr(w,field)
@@ -713,6 +731,8 @@ class HolographyController(QtCore.QObject):
                 raise RuntimeError('补偿应用失败，设备恢复未确认：'+'，'.join(errors)) from exc
             raise
         self.pending_alignment = None
+        if profiles:
+            self.dialog.settings.alignment_applied(profiles)
         self.dialog.alignmentSummary.setText(self.dialog.alignmentSummary.text()+'\n已应用到主界面。')
         self.dialog.update_controls()
         self.log('已应用双 SLM 像素补偿，可在主界面保存配置。')

@@ -124,11 +124,23 @@ def frame_fits(c, p, camera, seeds):
             yield matrix, train, a, b
 
 
-def match_layout(c, camera):
+def match_layout(c, camera, prior=None):
     """Match one unshifted array. The preview can show even an out-of-tolerance fit."""
     p = points(c)
     tol = c.geometry_tolerance
     trials = []
+    if prior is not None:
+        predicted = project(prior,p)
+        dist = np.linalg.norm(predicted[:,None]-predicted,axis=2)
+        np.fill_diagonal(dist,np.inf)
+        gate = max(2*tol,.35*dist.min())
+        trials.extend(frame_fits(c,p,camera,[(predicted,gate)]))
+        if not trials:
+            raise ValueError('49 点与 25 点粗标定不一致，请检查光路漂移、曝光和点阵刷新。')
+        matrix,errors,ids,hits = trials[0]
+        if np.linalg.norm(project(matrix,p)-predicted,axis=1).max() > gate:
+            raise ValueError('49 点精标偏离粗标定范围。')
+        return matrix,errors,ids,camera[hits],'coarse_25'
     for source, generate in (('corner_markers', marker_hypotheses), ('point_set', hypotheses)):
         trials.extend(frame_fits(c, p, camera, generate(p, camera)))
         if any(t[1].max() <= tol for t in trials):
@@ -143,9 +155,9 @@ def match_layout(c, camera):
     return matrix, errors, ids, camera[hits], source
 
 
-def alignment_points(c, raw, background, folder):
+def alignment_points(c, raw, background, folder, prior=None):
     camera = candidates(raw, background, folder, c)
-    matrix, errors, ids, measured, source = match_layout(c, camera)
+    matrix, errors, ids, measured, source = match_layout(c, camera, prior)
     p = points(c)
     save_matches(folder, c, matrix, raw.shape, p[ids], measured, False)
     if errors.max() > c.geometry_tolerance:
