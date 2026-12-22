@@ -23,6 +23,10 @@ def geometric_identity(hardware):
     return value
 
 
+def calibration_axes(matrix, config):
+    return project(matrix,[[0,0],[config.target_width_um*.2,0],[0,config.target_height_um*.2]]).tolist()
+
+
 class CcdGeometryOverlay(QtCore.QObject):
     def __init__(self, detail):
         super().__init__(detail)
@@ -47,21 +51,15 @@ class CcdGeometryOverlay(QtCore.QObject):
     def sync(self, settings):
         if settings.loading or not hasattr(settings.ui,'settings'):
             return
-        pending = getattr(settings,'pending',None) or {}
-        profile = pending if pending.get('validated') else settings.profile
-        c = settings.profile_config()
-        self.aligned = bool(settings.aligned and c.mode=='dual' and c.operation=='alignment')
-        if self.aligned:
-            # SLM2 is the output-side reference. Its map is not a dual-layer model.
-            profile = settings.aligned['slm2']
-            try:
-                c = c.alignment_probe('slm2')
-                if c.array_focus_scan and 'focus_distance_mm' in profile:
-                    c.slm2_distance_mm = profile['focus_distance_mm']
-            except ValueError:
-                profile = None
-        self.pending = bool(profile and profile != settings.profile)
-        self.config = replace(c,geometry_profile=profile) if profile else None
+        try:
+            c, profile, self.aligned = settings.preview_mapping()
+            if not self.aligned and not profile.get('validated'):
+                profile = settings.profile
+            self.pending = bool(profile and profile != settings.profile)
+            self.config = replace(c,geometry_profile=profile) if profile else None
+        except (ValueError,KeyError):
+            self.aligned = self.pending = False
+            self.config = None
         self.cache_key = None
         self.refresh()
 
@@ -106,7 +104,7 @@ class CcdGeometryOverlay(QtCore.QObject):
             geometry = spatial_geometry(metadata.get('camera_geometry'))
             if geometry and json.dumps(geometry,sort_keys=True) != json.dumps(camera.get('geometry'),sort_keys=True):
                 raise ValueError('当前帧与相机采集几何不一致。')
-            self.axes = project(profile['matrix'],[[0,0],[c.target_width_um*.2,0],[0,c.target_height_um*.2]]).tolist()
+            self.axes = calibration_axes(profile['matrix'],c)
             self.target = info['quad']
             state = '预览 · 待应用' if self.pending else '已应用'
             if self.aligned:

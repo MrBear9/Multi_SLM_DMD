@@ -17,17 +17,14 @@ class HolographyLutPanel(QtCore.QObject):
         self.page.layout().setAlignment(QtCore.Qt.AlignTop)
         for label in self.page.findChildren(QtWidgets.QLabel):
             label.setSizePolicy(QtWidgets.QSizePolicy.Preferred,QtWidgets.QSizePolicy.Maximum)
-        ui.settingsTabs.insertTab(ui.settingsTabs.indexOf(ui.feedbackPage),self.page,'LUT 标定')
-        for name in ('slm1_lut_source','slm2_lut_source','lut_split','lut_negative',
-                     'lut_gray_step','lut_carrier_x','lut_carrier_y','lut_auto_exposure'):
+        ui.parameterLayout.insertWidget(ui.parameterLayout.count()-1,self.page)
+        for name in ('lut_split','lut_negative','lut_gray_step','lut_carrier_x','lut_carrier_y','lut_auto_exposure'):
             setattr(ui,name,getattr(self.page,name))
         for name,action in (
-            ('lutReadRoiButton',self.read_roi),('lutLoadButton',self.load),
-            ('lutApplyButton',self.apply),('lutSaveButton',self.save),
-            ('lutPatternButton',self.save_pattern),('lutConvertButton',self.convert),
-            ('lutStartButton',lambda:ui.controller.start('lut'))):
+            ('lutReadRoiButton',self.read_roi),('lutPatternButton',self.save_pattern)):
             getattr(self.page,name).clicked.connect(lambda _,action=action:ui.guarded(action))
         self.page.lutClearRoiButton.clicked.connect(self.clear_roi)
+        ui.lutApplyButton.clicked.connect(lambda:ui.guarded(self.apply))
         ui.mode.currentIndexChanged.connect(self.refresh)
         ui.wavelength_nm.valueChanged.connect(self.refresh)
 
@@ -56,7 +53,10 @@ class HolographyLutPanel(QtCore.QObject):
 
     def load(self):
         path,_=QtWidgets.QFileDialog.getOpenFileName(self.ui,'导入独立实测 LUT','','LUT (lut.json);;JSON (*.json)')
-        if path:self.load_path(path)
+        if path:
+            self.load_path(path)
+            self.ui.select_task('lut')
+            self.ui.previewTabs.setCurrentWidget(self.ui.curvePage)
 
     def apply(self):
         if self.pending is None:raise ValueError('请先完成扫描或导入实测 LUT。')
@@ -127,12 +127,12 @@ class HolographyLutPanel(QtCore.QObject):
                     text=f"已存 {profile['wavelength_nm']:g} nm / 范围 {abs(curve[-1]):.3f} rad"
                 except ValueError as exc:text=str(exc)
             lines.append(key.upper()+'：'+getattr(self.ui,key+'_lut_source').currentText()+'；'+text)
-        self.page.lutStatusLabel.setText('\n'.join(lines))
-        self.page.lutStartButton.setEnabled(self.ui.mode.currentIndex()!=2)
-        self.page.lutApplyButton.setEnabled(self.pending is not None)
+        self.ui.lutStatusLabel.setText('\n'.join(lines))
         profile=self.selected()
-        self.page.lutSaveButton.setEnabled(profile is not None)
-        self.draw(profile)
+        self.ui.lutSaveButton.setEnabled(profile is not None)
+        if self.ui.task == 'lut':
+            self.draw(profile)
+            self.ui.update_actions()
 
     def draw(self,profile):
         pix=QtGui.QPixmap(780,150);pix.fill(QtGui.QColor('#ffffff'))
@@ -154,5 +154,5 @@ class HolographyLutPanel(QtCore.QObject):
                 painter.drawText(40,145,'0');painter.drawText(650,145,'255（虚线：理想）')
             except ValueError as exc:painter.drawText(pix.rect(),QtCore.Qt.AlignCenter,str(exc))
         painter.end()
-        self.page.lutCurveLabel.setPixmap(pix)
-        self.page.lutCurveLabel.setScaledContents(True)
+        self.ui.lutCurveLabel.setPixmap(pix)
+        self.ui.lutCurveLabel.setScaledContents(True)

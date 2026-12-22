@@ -14,19 +14,33 @@ from .experiment_window import ExperimentWindow
 from .holography_settings import HolographySettings, CONTROLS, STORED_FIELDS
 
 ENVIRONMENT_FIELDS = ('pythonPath', 'workerPath', 'outputPath')
-OPERATIONS = ('generate', 'feedback', 'calibrate', 'direct', 'alignment')
+OPERATIONS = ('generate','feedback','calibrate','direct','geometry','registration','lut','alignment')
+SINGLE_TASKS = ('geometry','registration','direct','lut')
+START_TEXT = dict(generate='开始生成',direct='开始生成',feedback='开始优化',calibrate='开始训练',
+                  geometry='开始标定',registration='采集并定位',lut='开始扫描',alignment='开始对准')
+TASK_NOTES = {
+    'generate':'选择目标图，核对目标尺寸与传播距离。',
+    'direct':'单片离线生成，按训练区域居中裁剪目标图。',
+    'geometry':'核对目标区域和聚焦距离，通过验证后再应用映射。',
+    'registration':'选择已有结果和对应原图，采集并定位目标。',
+    'feedback':'核对几何映射并固定曝光，优化后复拍验证。',
+    'alignment':'DMD 基准 → 逐片标定 → 复拍验证',
+    'calibrate':'核对几何映射、曝光与训练参数。',
+    'lut':'请在第三页框选直线干涉条纹，然后读取 ROI。',
+}
+NAV_ICONS = {
+    'generate':'M3 7l9-4 9 4-9 4z M3 12l9 4 9-4M3 17l9 4 9-4',
+    'feedback':'M20 9a8 8 0 0 0-14-3l-3 3m0-5v5h5m-4 6a8 8 0 0 0 14 3l3-3m0 5v-5h-5',
+    'geometry':'M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6M8 12h8M12 8v8',
+    'alignment':'M12 2v5M12 17v5M2 12h5M17 12h5M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0',
+    'lut':'M3 3v18h18M6 17c10 0 2-12 14-12',
+    'calibrate':'M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10',
+}
 MODE_HINTS = (
     '使用 SLM1。请核对 SLM1 的有效区域、像素间距和到目标平面的距离。',
     '使用 SLM2。请核对 SLM2 的有效区域、像素间距和到目标平面的距离。',
     '光依次经过 SLM1 和 SLM2。请填写两片之间的距离，以及 SLM2 到目标平面的距离。',
 )
-OPERATION_HINTS = {
-    'generate': '在电脑上计算目标图的相位。选好目标图、目标尺寸和传播距离后点「开始」，完成后可加载相位查看实拍。',
-    'feedback': '用 CCD 实拍结果改进当前目标图的相位。连接所选 SLM 和相机，核对目标 ROI，固定照明和曝光，再点「开始」。',
-    'calibrate': '用多组测试相位和 CCD 实拍图拟合传播模型，供后续生成或回环复用。先核对映射和曝光，设置采集组数与训练轮数，再点「开始」。',
-    'direct': '用单片 SLM 离线生成相位或批量比较参数。选择 SLM1 或 SLM2，在 Direct-SGD 页选目标图，设置距离、采样间距和 P、K，再点「开始」。',
-    'alignment': '连接显示器输出型 DMD、双 SLM 和 CCD，固定曝光与增益后点「开始」。程序先逐片扫描照明，再从粗移位置测所选精修点阵。核对粗移、精修和复拍残差后点「确认并应用双 SLM 补偿」。',
-}
 VIEW_FIELDS = ('targetDesignViewComboBox', 'cameraDesignViewComboBox',
                'showTargetRoiCheckBox', 'rectifyTargetCheckBox')
 
@@ -35,22 +49,6 @@ class HolographyWindow(ExperimentWindow):
     def __init__(self, controller):
         super().__init__(controller.window)
         uic.loadUi(str(TOOLS_ROOT/'ui'/'HolographyWindow.ui'), self)
-        for group in (self.propagationPathGroup, self.slmParametersGroup,
-                      self.samplingParametersGroup, self.trainingParametersGroup):
-            index = self.opticsPageLayout.indexOf(group)
-            self.opticsPageLayout.removeWidget(group)
-            section = ConfigurationSection(group)
-            self.opticsPageLayout.insertWidget(index, section)
-            section.toggle.setChecked(group in (self.propagationPathGroup, self.slmParametersGroup))
-        self.contentLogSplitter.setStretchFactor(0, 1)
-        self.contentLogSplitter.setStretchFactor(1, 0)
-        self.contentLogSplitter.setCollapsible(0, False)
-        self.log_width = 280
-        self.contentLogSplitter.setSizes([1100, self.log_width])
-        self.logSectionToggle.toggled.connect(self.set_log_expanded)
-        self.contentLogSplitter.splitterMoved.connect(self.sync_log_toggle)
-        self.parameter_height_with_preview = self.parameterScroll.maximumHeight()
-        self.previewSectionToggle.toggled.connect(self.set_preview_expanded)
         self.setWindowFlag(QtCore.Qt.WindowContextHelpButtonHint, True)
         self.help_dialog = None
         self.help_shortcut = QtWidgets.QShortcut(QtGui.QKeySequence('F1'), self)
@@ -69,19 +67,9 @@ class HolographyWindow(ExperimentWindow):
         self.seed = 17
         for name in ('pythonPath', 'workerPath', 'target', 'model_path', 'outputPath'):
             getattr(self, name+'Browse').clicked.connect(lambda _, key=name: self.browse(key))
-        self.startButton.clicked.connect(lambda: self.guarded(controller.start))
-        self.stopButton.clicked.connect(controller.cancel)
-        self.applyButton.clicked.connect(lambda: self.guarded(controller.apply_result))
-        self.applyAlignmentButton.clicked.connect(lambda: self.guarded(controller.apply_alignment))
-        self.loadResultButton.clicked.connect(lambda: self.guarded(self.load_result))
-        self.closeButton.clicked.connect(self.close)
-        self.loadConfigButton.clicked.connect(lambda: self.guarded(self.load_config))
-        self.saveConfigButton.clicked.connect(lambda: self.guarded(self.save_config))
         self.cameraCenterButton.clicked.connect(lambda: self.guarded(self.use_camera_center))
         self.matchControlsButton.clicked.connect(self.match_control_sizes)
         self.matchTargetButton.clicked.connect(lambda: self.guarded(self.match_target_ratio))
-        self.mode.currentIndexChanged.connect(self.update_controls)
-        self.operation.currentIndexChanged.connect(self.update_controls)
         for name in ('camera_pitch_um','camera_center_x','camera_center_y','camera_angle_deg',
                      'camera_dark','camera_white'):
             getattr(self,name).valueChanged.connect(lambda _: self.mapping_confirmed.setChecked(False))
@@ -92,20 +80,12 @@ class HolographyWindow(ExperimentWindow):
         for name in ('grid_width', 'grid_height'):
             getattr(self, name).setToolTip('勾选自动计算时，宽高随倍率、采样间距和目标视野变化。取消勾选可手动填写，运行时会补足视野。')
         self.cameraCenterButton.setToolTip('只填入原始帧几何中心；不代表已完成几何标定，不自动勾选确认。')
-        self.source_note = ('入射照明为首片 SLM 有效区内的均匀参考；实物请固定 DMD/光源。'
-                            '连接但未参与优化的另一片 SLM 将设为全黑，任务结束恢复。')
-        self.descriptionLabel.setText(self.source_note)
-        self.descriptionLabel.setWordWrap(True)
         from .holography_lut import HolographyLutPanel
         self.lut_panel = HolographyLutPanel(self)
         self.settings = HolographySettings(self)
         self.seedBrowse.clicked.connect(lambda: self.guarded(self.browse_seed))
-        self.registerTargetButton.clicked.connect(lambda: self.guarded(lambda: controller.start('registration')))
         self.inspectRegistrationButton.clicked.connect(lambda: self.guarded(self.settings.inspect_registration))
-        self.directBrowse.clicked.connect(lambda: self.browse('target'))
-        self.target.textChanged.connect(self.directTargetPath.setText)
-        self.directTargetPath.textChanged.connect(self.target.setText)
-        self.operation.currentIndexChanged.connect(self.select_operation_page)
+        self.setup_workspace()
         self.mode.currentIndexChanged.connect(self.log_selection)
         self.operation.currentIndexChanged.connect(self.log_selection)
         for name in ('direct_step_um','direct_padding','direct_supersampling','direct_kernel',
@@ -129,6 +109,8 @@ class HolographyWindow(ExperimentWindow):
         self.set_values(replace(HolographyConfig.defaults(),array_count=0))
         self._exposure_default = True
         self.geometry_auto_exposure.clicked.connect(self.keep_exposure_choice)
+        self.geometry_auto_exposure.toggled.connect(self.geometry_exposure_targetLabel.setVisible)
+        self.geometry_auto_exposure.toggled.connect(self.geometry_exposure_target.setVisible)
         self.camera_connected(controller.window.camera_parameters)
         self.layered_sampling.toggled.connect(self.update_grid_report)
         self.auto_grid_size.toggled.connect(self.update_grid_report)
@@ -137,9 +119,123 @@ class HolographyWindow(ExperimentWindow):
                      'target_width_um','target_height_um'):
             getattr(self,name).valueChanged.connect(self.update_grid_report)
         self.initialization.currentIndexChanged.connect(self.update_controls)
+        self.arrayModeComboBox.currentIndexChanged.connect(self.update_array_optimization)
         self.feedback_auto_calibrate.toggled.connect(self.update_controls)
         self.feedback_online_model.toggled.connect(self.update_controls)
         self.update_controls()
+
+    @property
+    def task(self):
+        return OPERATIONS[self.operation.currentIndex()]
+
+    def setup_workspace(self):
+        self.task_buttons = QtWidgets.QButtonGroup(self)
+        for key, icon in NAV_ICONS.items():
+            button = getattr(self, key+'Nav')
+            self.task_buttons.addButton(button)
+            pix = QtGui.QPixmap()
+            pix.loadFromData(('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" '
+                'viewBox="0 0 24 24"><path stroke="#42649b" stroke-width="1.7" stroke-linecap="round" '
+                f'stroke-linejoin="round" fill="none" d="{icon}"/></svg>').encode())
+            button.setIcon(QtGui.QIcon(pix))
+            button.setIconSize(QtCore.QSize(20,20))
+            button.clicked.connect(lambda _, k=key: self.navigate(k))
+        self.generationMethod.currentIndexChanged.connect(lambda: self.navigate('generate'))
+        self.geometryType.currentIndexChanged.connect(lambda: self.navigate('geometry'))
+        self.last_single = 0
+        self.return_mode = None
+        self.last_generation = None
+        self.operation.currentIndexChanged.connect(self.select_operation_page)
+        self.mode.currentIndexChanged.connect(self.update_controls)
+        self.opticsButton.toggled.connect(self.show_settings)
+        self.settingsTabs.currentChanged.connect(self.refresh_mapping_page)
+        self.backButton.clicked.connect(self.opticsButton.click)
+        self.helpButton.clicked.connect(self.show_help)
+        self.logSectionToggle.toggled.connect(self.log.setVisible)
+        self.log.hide()
+        self.log.setFixedHeight(145)
+        self.progress.setFixedWidth(148)
+        self.statusText.setSizePolicy(QtWidgets.QSizePolicy.Ignored,QtWidgets.QSizePolicy.Preferred)
+        self.parameterScroll.setFixedWidth(348)
+        self.navigation.setFixedWidth(182)
+        self.parameterLayout.setStretch(self.parameterLayout.count()-1,1)
+        self.lutCurveLabel.setFixedHeight(156)
+        self.lutCurveLabel.setMinimumWidth(0)
+        self.previewTabs.currentChanged.connect(lambda: QtCore.QTimer.singleShot(0,self.refresh_previews))
+        self.logSectionToggle.toggled.connect(lambda: QtCore.QTimer.singleShot(0,self.refresh_previews))
+        for label in (self.cameraPreview,self.targetPreview,self.simulationPreview,self.lutCurveLabel,
+                      self.cameraCompare,self.targetCompare,self.simulationCompare):
+            label.setSizePolicy(QtWidgets.QSizePolicy.Ignored,QtWidgets.QSizePolicy.Ignored)
+        for button in self.findChildren(QtWidgets.QPushButton):
+            button.setAutoDefault(False)
+        for group in (self.trainingParametersGroup,self.feedbackGroup,self.modelGroup,
+                      self.geometryWorkflowGroup,self.geometryResultGroup,self.directAdvanced,
+                      self.alignmentSettings,self.lut_panel.page.lutAdvanced,self.manualMappingGroup):
+            layout = group.parentWidget().layout()
+            index = layout.indexOf(group)
+            layout.removeWidget(group)
+            layout.insertWidget(index, ConfigurationSection(group))
+        menu = QtWidgets.QMenu(self.fileMenu)
+        self.fileMenu.setMenu(menu)
+        for action, func in (
+                (self.loadConfigButton,self.load_config),(self.saveConfigButton,self.save_config),
+                (self.pathsAction,self.show_paths),(None,None),(self.loadResultButton,self.load_result),
+                (self.geometryLoadButton,self.settings.load_profile),(self.geometrySaveButton,self.settings.save_profile),
+                (None,None),(self.lutLoadButton,self.lut_panel.load),(self.lutSaveButton,self.lut_panel.save),
+                (self.lutConvertButton,self.lut_panel.convert)):
+            if action is None:
+                menu.addSeparator()
+            else:
+                action.triggered.connect(lambda _, f=func:self.guarded(f))
+                menu.addAction(action)
+        self.startButton.clicked.connect(self.start_selected)
+        self.repeatButton.clicked.connect(self.start_selected)
+        self.stopButton.clicked.connect(self.controller.cancel)
+        self.applyButton.clicked.connect(lambda:self.guarded(self.apply_phase))
+        self.applyAlignmentButton.clicked.connect(lambda:self.guarded(self.controller.apply_alignment))
+        self.taskHint.setToolTip('目标平面物理尺寸 · 波长。可在「光路设置」中修改。')
+
+    def show_paths(self):
+        self.opticsButton.setChecked(True)
+        self.settingsTabs.setCurrentWidget(self.filesPage)
+
+    def show_settings(self, enabled):
+        self.body.setCurrentIndex(int(enabled))
+        self.opticsButton.setVisible(not enabled)
+        self.update_actions()
+        if enabled:
+            self.refresh_mapping_page()
+        else:
+            QtCore.QTimer.singleShot(0,self.refresh_previews)
+
+    def refresh_mapping_page(self, *_):
+        if self.settingsTabs.currentWidget() is self.mappingPage:
+            self.settings.update_profile_status()
+            self.settings.update_controls()
+
+    def navigate(self, key):
+        if key=='generate' and self.generationMethod.currentIndex():
+            key='direct'
+        if key=='geometry' and self.geometryType.currentIndex():
+            key='registration'
+        self.select_task(key)
+
+    def select_task(self, key):
+        self.operation.setCurrentIndex(OPERATIONS.index(key))
+        self.opticsButton.setChecked(False)
+
+    def start_selected(self):
+        if self.task=='geometry':
+            self.geometryStartButton.click()
+        else:
+            operation = self.task if self.task in ('registration','lut') else None
+            self.guarded(lambda:self.controller.start(operation))
+
+    def apply_phase(self):
+        self.controller.apply_result()
+        self.last_generation = None
+        self.update_actions()
+        self.message('已应用','相位已导入主界面。')
 
     def keep_exposure_choice(self):
         self._exposure_default = False
@@ -148,6 +244,7 @@ class HolographyWindow(ExperimentWindow):
         if self._exposure_default:
             self.geometry_auto_exposure.setChecked(bool(parameters.get('exposure_range')))
         self.sync_camera_levels(parameters)
+        self.refresh_mapping_page()
 
     def sync_camera_levels(self, parameters, raw=None):
         from ..holography.acquisition import camera_levels
@@ -254,10 +351,14 @@ class HolographyWindow(ExperimentWindow):
                 value = control.value()
             values[field.name] = value
         values.update(self.settings.values())
+        if values['mode']=='dual' and values['operation']=='feedback':
+            # A single-panel seed is not an input to this job. Keep the editor intact.
+            values.update(seed_result='',score_border_px=0)
         return HolographyConfig(**values, seed=self.seed)
 
     def set_values(self, config):
         self.keep_exposure_choice()
+        self.return_mode = None
         self.settings.loading = True
         for key, value in asdict(config).items():
             if key in CONTROLS or key in STORED_FIELDS or key in ('geometry_profile','seed'):
@@ -273,12 +374,15 @@ class HolographyWindow(ExperimentWindow):
                 control.setValue(value)
         self.seed = config.seed
         self.settings.set_values(config)
+        if self.mode.currentIndex()!=2:
+            self.last_single = self.mode.currentIndex()
         self.lut_panel.pending = None
-        self.settings.pending = config.geometry_profile or None
+        self.settings.pending = self.settings.profile or None
+        self.last_generation = None
         self.settings.changed()
         # Change signals can clear confirmation while restoring other controls.
         self.mapping_confirmed.setChecked(config.mapping_confirmed)
-        self.update_controls()
+        self.select_operation_page()
         self.log_selection()
 
     def log_selection(self, *_):
@@ -290,7 +394,7 @@ class HolographyWindow(ExperimentWindow):
         if mode != old_mode:
             self.log.appendPlainText(f'【{self.mode.currentText()}】{MODE_HINTS[mode]}')
         if operation != old_operation:
-            self.log.appendPlainText(f'【{self.operation.currentText()}】{OPERATION_HINTS[operation]}')
+            self.log.appendPlainText(f'【{self.operation.currentText()}】{TASK_NOTES[operation]}')
         self.last_guidance = mode, operation
 
     def match_control_sizes(self):
@@ -337,7 +441,7 @@ class HolographyWindow(ExperimentWindow):
                 self.target.setText(source.target)
             else:
                 self.target.clear()
-                self.log.appendPlainText('请在「目标与尺寸」选择该次训练使用的原图。')
+                self.log.appendPlainText('请在右侧选择该次训练使用的原图。')
             height, width = phase_shape(source)
             self.log.appendPlainText(f'起始相位：{source.mode.upper()} · {width}×{height} px · 离线距离 {source.direct_distance_mm:g} mm。请核对当前有效区和实际距离。')
 
@@ -415,30 +519,144 @@ class HolographyWindow(ExperimentWindow):
     def load_result(self):
         path, _ = QtWidgets.QFileDialog.getOpenFileName(self, '载入生成的相位结果', '', 'Result (result.json)')
         if path:
+            previous = self.controller.result_path
             self.controller.result_path = Path(path)
-            self.controller.validate_result()
+            try:
+                paths = self.controller.validate_result()
+            except Exception:
+                self.controller.result_path = previous
+                raise
+            self.select_task('generate')
+            self.mode.setCurrentIndex(2 if len(paths)>1 else int('slm2' in paths))
+            self.last_generation = (self.task,self.mode.currentIndex())
             self.log.appendPlainText('已载入：'+path)
             self.update_controls()
 
     def select_operation_page(self, *_):
-        self.pixmaps.pop('simulation', None)
-        self.pixmaps.pop('target', None)
-        if self.operation.currentIndex() == OPERATIONS.index('direct'):
-            self.settingsTabs.setCurrentWidget(self.directPage)
-        elif self.operation.currentIndex() == OPERATIONS.index('alignment'):
-            self.mode.setCurrentIndex(2)
-            self.settingsTabs.setCurrentWidget(self.alignmentPage)
+        task = self.task
+        with QtCore.QSignalBlocker(self.generationMethod), QtCore.QSignalBlocker(self.geometryType):
+            if task in ('generate','direct'):
+                self.generationMethod.setCurrentIndex(int(task=='direct'))
+            if task in ('geometry','registration'):
+                self.geometryType.setCurrentIndex(int(task=='registration'))
+        if self.settings.loading:
+            return
+        # A task-specific hardware restriction should not silently retarget a generated phase.
+        if task=='alignment' or task in SINGLE_TASKS:
+            if self.return_mode is None:
+                self.return_mode = self.mode.currentIndex()
+            self.mode.setCurrentIndex(2 if task=='alignment' else self.last_single)
+        elif self.return_mode is not None:
+            self.mode.setCurrentIndex(2 if self.return_mode==2 else self.last_single)
+            self.return_mode = None
+        self.update_metrics()
+        self.pixmaps.pop('simulation',None)
+        self.pixmaps.pop('target',None)
+        self.update_controls()
+        if not self.comparing or task not in ('generate','direct','feedback'):
+            self.previewTabs.setCurrentWidget(self.curvePage if task=='lut' else
+                self.targetPreviewGroup if task in ('generate','direct') else self.cameraPreviewGroup)
+        self.parameterScroll.verticalScrollBar().setValue(0)
         self.settings.preview_timer.start(0)
+        if task=='lut':
+            self.lut_panel.refresh()
+
+    def begin_task(self):
+        self.last_generation = None
+        self.message('运行中',START_TEXT[self.task])
+        self.settings.raw_path = None
+        for key in ('camera','raw','rectified','simulation','target'):
+            self.pixmaps.pop(key,None)
+        if self.task in ('geometry','registration'):
+            self.settings.pending = None
+            self.settings.registration_frame = None
+            self.settings.update_profile_status()
+        if self.task=='lut':
+            self.lut_panel.pending = None
+            self.lut_panel.refresh()
+        if self.task in ('geometry','registration','alignment','lut','feedback','calibrate'):
+            if not self.comparing:
+                self.previewTabs.setCurrentWidget(self.cameraPreviewGroup)
+            self.cameraDesignViewComboBox.setCurrentIndex(0 if self.task in ('feedback','calibrate') else 1)
+        self.refresh_previews()
+
+    def task_finished(self, success, cancelled):
+        if not success:
+            self.message('已停止' if cancelled else '未完成',
+                         self.controller.worker_error or '任务已停止，请查看日志。')
+            if not cancelled:
+                self.logSectionToggle.setChecked(True)
+            return
+        if self.controller.result_path:
+            self.last_generation = (self.task,self.mode.currentIndex())
+        if self.task=='lut':
+            self.previewTabs.setCurrentWidget(self.curvePage)
+        self.update_actions()
+        if not self.repeatButton.isVisibleTo(self):
+            self.message('完成','任务已完成，详见运行日志。')
+
+    def message(self, state, text):
+        self.stateLabel.setText(state)
+        self.statusText.setToolTip(text)
+        self.statusText.setText(self.statusText.fontMetrics().elidedText(
+            text.replace('\n',' '),QtCore.Qt.ElideRight,max(80,self.statusText.width())))
+
+    def update_actions(self):
+        running, shared = self.controller.active,self.opticsButton.isChecked()
+        task = self.task
+        self.taskHint.setText(f'{self.target_width_um.value()/1000:g} × {self.target_height_um.value()/1000:g} mm   ·   {self.wavelength_nm.value():g} nm'
+                              if task not in ('direct','lut') else f'{self.wavelength_nm.value():g} nm')
+        self.backButton.setVisible(shared and not running)
+        self.logSectionToggle.setVisible(not shared)
+        self.progress.setVisible(running)
+        self.stopButton.setVisible(running)
+        self.stopButton.setEnabled(running)
+        self.applyAlignmentButton.setEnabled(not running and task=='alignment' and self.controller.pending_alignment is not None)
+        self.applyButton.setEnabled(not running and self.controller.result_path is not None and
+                                    self.last_generation==(task,self.mode.currentIndex()))
+        self.lutApplyButton.setEnabled(not running and bool(self.lut_panel.pending)
+                                      and self.lut_panel.pending.get('slm')==('slm1','slm2','dual')[self.mode.currentIndex()])
+        apply = None
+        if task=='alignment':
+            apply = self.applyAlignmentButton
+        elif task in ('geometry','registration') and self.settings.pending is not self.settings.profile:
+            apply = self.applyGeometryButton
+        elif task=='lut':
+            apply = self.lutApplyButton
+        elif task in ('generate','feedback','direct'):
+            apply = self.applyButton
+        if running or shared or not apply or not apply.isEnabled():
+            apply = None
+        for b in (self.applyButton,self.applyAlignmentButton,self.applyGeometryButton,self.lutApplyButton):
+            b.setVisible(b is apply)
+        start = self.geometryStartButton if task=='geometry' else self.startButton
+        self.startButton.setText(START_TEXT[task])
+        self.startButton.setEnabled(not running and (task not in SINGLE_TASKS or self.mode.currentIndex()!=2))
+        for b in (self.startButton,self.geometryStartButton):
+            b.setVisible(not running and not shared and not apply and b is start)
+        self.repeatButton.setVisible(bool(apply))
+        self.repeatButton.setEnabled(start.isEnabled())
+        if running:
+            self.stateLabel.setText('运行中')
+        elif shared:
+            self.message('设置','与当前任务共用参数，修改后直接生效。')
+        elif apply:
+            self.message('待确认','请核对结果后应用。')
+        else:
+            self.message('就绪',TASK_NOTES.get(task,'') if start.isEnabled() else '请核对调制器与相机光路设置。')
 
     def update_direct_summary(self, *_):
-        if self.operation.currentIndex() != OPERATIONS.index('direct') or self.settings.loading:
+        if self.task!='direct' or self.settings.loading:
             return
         from ..holography.direct_plan import effective_pitch, factors, phase_shape, sweep, training_shape
-        self.direct_center_roi.setEnabled(self.direct_full_panel.isChecked())
-        for field in (self.direct_roi_width,self.direct_roi_height):
-            field.setEnabled(self.direct_full_panel.isChecked() and self.direct_center_roi.isChecked())
+        self.direct_center_roi.setVisible(self.direct_full_panel.isChecked())
+        roi = self.direct_full_panel.isChecked() and self.direct_center_roi.isChecked()
+        for field in (self.direct_roi_width,self.direct_roi_height,self.directRoiWidthLabel,self.directRoiHeightLabel):
+            field.setVisible(roi)
+            field.setEnabled(roi)
         for name in ('direct_start_um','direct_stop_um','direct_step_um'):
-            getattr(self,name).setEnabled(self.direct_scan.isChecked())
+            getattr(self,name).setVisible(self.direct_scan.isChecked())
+            getattr(self,name+'Label').setVisible(self.direct_scan.isChecked())
         config = self.values()
         try:
             total, _ = sweep(config)
@@ -456,81 +674,96 @@ class HolographyWindow(ExperimentWindow):
         except ValueError as exc:
             self.directSummary.setText(str(exc))
 
+    def update_array_optimization(self, *_):
+        # Move the actual controls, so changing tasks or loading a file needs no value copying.
+        optimize = self.task in ('geometry','alignment') and self.arrayModeComboBox.currentIndex()!=0
+        if optimize == (self.arrayOptimizationGrid.indexOf(self.steps)>=0):
+            return
+        for row,(field,home,index) in enumerate(((self.steps,self.trainingFormLayout,0),
+                                               (self.learning_rate,self.trainingParametersGroupLayout,3))):
+            layout = self.arrayOptimizationGrid if optimize else home
+            label = getattr(self,field.objectName()+'Label')
+            for column,widget in enumerate((label,field)):
+                layout.addWidget(widget,row if optimize else index,column)
+                widget.show()
+
     def update_controls(self, *_):
+        if self.settings.loading:
+            return
+        task, mode = self.task, self.mode.currentIndex()
+        if mode!=2:
+            self.last_single = mode
         running = self.controller.active
-        direct = self.operation.currentIndex() == OPERATIONS.index('direct')
-        aligning = self.operation.currentIndex() == OPERATIONS.index('alignment')
-        # The same controls follow the task, so switching pages preserves ROI and exposure.
+        aligning, direct = task=='alignment', task=='direct'
+        feedback, calibrate = task=='feedback', task=='calibrate'
+        geo = task in ('geometry','registration')
+        generation = direct or task=='generate'
+        fitting = calibrate or (feedback and (self.feedback_auto_calibrate.isChecked() or self.feedback_online_model.isChecked()))
+        button = getattr(self,('generate' if generation else 'geometry' if geo else task)+'Nav')
+        button.setChecked(True)
+        self.taskTitle.setText(button.text())
+        self.mode.model().item(2).setEnabled(task not in SINGLE_TASKS)
+        self.mode.setEnabled(not aligning)
         parent = self.alignmentPage if aligning else self.geometryDesignPage
         if self.arrayPanel.parentWidget() is not parent:
-            if aligning:
-                self.alignmentGrid.addWidget(self.arrayPanel, 4, 0, 1, 4)
-            else:
-                self.geometryDesignPageLayout.insertWidget(1, self.arrayPanel)
+            parent.layout().insertWidget(0,self.arrayPanel)
             self.arrayPanel.show()
         full = CONTROLS['array_mode'][1].index('full')
         self.arrayModeComboBox.model().item(full).setEnabled(not aligning)
-        if aligning and self.arrayModeComboBox.currentIndex() == full:
+        if aligning and self.arrayModeComboBox.currentIndex()==full:
             self.arrayModeComboBox.setCurrentIndex(CONTROLS['array_mode'][1].index('split'))
-            self.log.appendPlainText('完整对准需要试移余量，已从全幅联合优化切换为固定中心的分区优化。')
-        self.settingsTabs.setTabVisible(self.settingsTabs.indexOf(self.alignmentPage),aligning)
-        self.applyAlignmentButton.setEnabled(aligning and not running and self.controller.pending_alignment is not None)
-        self.settingsTabs.setTabVisible(self.settingsTabs.indexOf(self.directPage),direct)
-        for page in (self.targetDesignPage,self.cameraPage,self.geometryDesignPage,self.feedbackPage):
-            visible = not direct and not (aligning and page in (self.geometryDesignPage,self.feedbackPage))
-            self.settingsTabs.setTabVisible(self.settingsTabs.indexOf(page),visible)
-        self.descriptionLabel.setText('单 SLM · 绿通道 sRGB 转振幅。按训练区域居中裁剪原图，不缩放。P、K 越大，所需显存越多。' if direct else self.source_note)
-        self.designPreviewNotice.setVisible(not direct)
-        if aligning:
-            self.descriptionLabel.setText('以 DMD 中心为参考，测量两片 SLM 在当前 CCD 观察平面的横向补偿。')
-            self.designPreviewNotice.setVisible(False)
-        if direct:
+            self.log.appendPlainText('完整对准需要试移余量，已切换为固定中心的分区优化。')
+        self.update_array_optimization()
+        self.update_navigation()
+        self.distanceForm.setVisible(not direct and task!='lut')
+        self.imageForm.setVisible(generation or feedback or task=='registration')
+        self.target_kindLabel.setVisible(not direct)
+        self.target_kind.setVisible(not direct)
+        self.registrationGroup.setVisible((feedback and mode!=2) or task=='registration')
+        self.trainingForm.setVisible(feedback or calibrate or task=='generate')
+        self.feedback_auto_calibrate.setVisible(feedback)
+        self.feedback_online_model.setVisible(feedback)
+        self.geometryDesignPage.setVisible(task=='geometry')
+        self.geometry_exposure_target.setVisible(self.geometry_auto_exposure.isChecked())
+        self.geometry_exposure_targetLabel.setVisible(self.geometry_auto_exposure.isChecked())
+        self.geometryRangeNote.setVisible(task=='geometry')
+        self.alignmentPage.setVisible(aligning)
+        self.directPage.setVisible(direct)
+        self.directSummary.setVisible(direct)
+        self.lut_panel.page.setVisible(task=='lut')
+        self.previewTabs.setTabVisible(self.previewTabs.indexOf(self.comparePage),generation or feedback)
+        self.previewTabs.setTabVisible(self.previewTabs.indexOf(self.curvePage),task=='lut')
+        self.mapping_confirmed.setVisible(feedback or calibrate)
+        self.geometryStatusDisplay.setVisible(geo or feedback or calibrate)
+        self.geometryErrorDisplay.setVisible(geo)
+        self.alignmentSummary.setVisible(aligning)
+        self.trainingParametersGroup.parentWidget().setVisible(task=='generate' or feedback)
+        self.feedbackGroup.parentWidget().setVisible(feedback)
+        self.modelGroup.parentWidget().setVisible(fitting)
+        self.directAdvanced.parentWidget().setVisible(direct)
+        self.geometryResultGroup.parentWidget().setVisible(geo or feedback or calibrate)
+        for key,visible in (('slm1_distance_mm',mode==0),('slm2_distance_mm',mode!=0),
+                            ('inter_slm_mm',mode==2),('steps',not calibrate),('samples',fitting),
+                            ('epochs',calibrate or (feedback and self.feedback_auto_calibrate.isChecked()))):
+            getattr(self,key).setVisible(visible)
+            getattr(self,key+'Label').setVisible(visible)
+        for w in (self.parameterContents,self.navigation,self.settingsTabs,self.fileMenu,self.opticsButton,self.operation):
+            w.setEnabled(not running)
+        if not running:
+            for i,key in enumerate(('slm1','slm2')):
+                for suffix in ('width','height','pitch_um','controls_width','controls_height'):
+                    getattr(self,key+'_'+suffix).setEnabled(mode in (i,2) and (not calibrate or not suffix.startswith('controls')))
+            self.matchControlsButton.setEnabled(not calibrate)
+            self.gs_iterations.setEnabled(self.initialization.currentIndex()==1)
+            for name in ('model_online_every','model_online_epochs','model_replay_size'):
+                getattr(self,name).setEnabled(self.feedback_online_model.isChecked())
+            self.update_grid_report()
             self.update_direct_summary()
-        self.parameterContents.setEnabled(not running)
-        for name in ('mode','operation','loadConfigButton','saveConfigButton','loadResultButton'):
-            getattr(self, name).setEnabled(not running)
-        self.startButton.setEnabled(not running and (not direct or self.mode.currentIndex()!=2))
-        self.mode.setEnabled(not running and not aligning)
-        self.stopButton.setEnabled(running)
-        self.applyButton.setEnabled(not running and not aligning and self.controller.result_path is not None)
-        if running:
-            return
-        active = ('slm1','slm2') if self.mode.currentIndex()==2 else (('slm1','slm2')[self.mode.currentIndex()],)
-        for key in ('slm1','slm2'):
-            for suffix in ('width','height','pitch_um'):
-                getattr(self,key+'_'+suffix).setEnabled(key in active)
-            for axis in ('width','height'):
-                getattr(self,key+'_controls_'+axis).setEnabled(key in active and self.operation.currentIndex()!=2)
-        self.matchControlsButton.setEnabled(self.operation.currentIndex()!=2)
-        optimizing = self.operation.currentIndex()!=2
-        self.initialization.setEnabled(optimizing)
-        self.init_range_rad.setEnabled(optimizing)
-        self.gs_iterations.setEnabled(optimizing and self.initialization.currentIndex()==1)
-        self.update_grid_report()
-        self.slm1_distance_mm.setEnabled(self.mode.currentIndex()==0)
-        self.slm2_distance_mm.setEnabled(self.mode.currentIndex()!=0)
-        self.inter_slm_mm.setEnabled(self.mode.currentIndex()==2)
-        live = self.operation.currentIndex()!=0
-        self.group1.setEnabled(live)
-        self.mapping_confirmed.setEnabled(live)
-        self.cameraCenterButton.setEnabled(live)
-        for name in ('target','targetBrowse','steps','feedback_every'):
-            getattr(self,name).setEnabled(self.operation.currentIndex()!=2)
-        feedback=self.operation.currentIndex()==1
-        fitting=self.operation.currentIndex()==2 or (feedback and (self.feedback_auto_calibrate.isChecked() or self.feedback_online_model.isChecked()))
-        self.samples.setEnabled(fitting)
-        self.epochs.setEnabled(self.operation.currentIndex()==2 or (feedback and self.feedback_auto_calibrate.isChecked()))
-        self.feedback_every.setEnabled(False)
-        for name in ('feedback_auto_calibrate','feedback_online_model','feedback_max_retries',
-                     'feedback_lr_decay','feedback_min_lr','feedback_min_improvement',
-                     'feedback_verify_repeats','feedback_patience'):
-            getattr(self,name).setEnabled(feedback)
-        for name in ('model_online_every','model_online_epochs','model_replay_size'):
-            getattr(self,name).setEnabled(feedback and self.feedback_online_model.isChecked())
-        self.model_learning_rate.setEnabled(fitting)
-        self.model_validation_improvement.setEnabled(fitting)
-        if hasattr(self,'settings'):
-            self.settings.update_controls()
+        self.settings.update_controls()
+
+    @property
+    def comparing(self):
+        return self.previewTabs.currentWidget() is self.comparePage
 
     def preview(self, kind, path):
         if kind == 'camera_raw':
@@ -540,6 +773,8 @@ class HolographyWindow(ExperimentWindow):
         pixmap = QtGui.QPixmap(str(path))
         if not pixmap.isNull():
             self.pixmaps[kind] = pixmap
+            if kind=='simulation' and self.task in ('generate','direct') and not self.comparing:
+                self.previewTabs.setCurrentWidget(self.simulationPreviewGroup)
             self.refresh_previews()
 
     def update_metrics(self, message=None):
@@ -552,33 +787,12 @@ class HolographyWindow(ExperimentWindow):
                 value=float(message[key])
                 if not math.isfinite(value):raise ValueError('误差记录包含非有限数值。')
                 getattr(self,name).setText(f'{label}：{value:.6f}')
-
-    def set_log_expanded(self, expanded):
-        left, right = self.contentLogSplitter.sizes()
-        if right:
-            self.log_width = right
-        width = self.log_width if expanded else 0
-        self.contentLogSplitter.setSizes([max(1, left + right - width), width])
-        self.sync_log_toggle()
-
-    def sync_log_toggle(self, *_):
-        width = self.contentLogSplitter.sizes()[1]
-        if width:
-            self.log_width = width
-        with QtCore.QSignalBlocker(self.logSectionToggle):
-            self.logSectionToggle.setChecked(bool(width))
-        self.logSectionToggle.setArrowType(QtCore.Qt.RightArrow if width else QtCore.Qt.LeftArrow)
-
-    def set_preview_expanded(self, expanded):
-        self.previewSectionToggle.setArrowType(QtCore.Qt.DownArrow if expanded else QtCore.Qt.RightArrow)
-        self.parameterScroll.setMaximumHeight(
-            self.parameter_height_with_preview if expanded else QtWidgets.QWIDGETSIZE_MAX)
-        self.previewSection.setVisible(expanded)
-        if expanded:
-            QtCore.QTimer.singleShot(0, self.refresh_previews)
+        self.metrics.setVisible(message is not None)
+        for label in self.metrics.findChildren(QtWidgets.QLabel):
+            label.setVisible(not label.text().endswith('—'))
 
     def refresh_previews(self, *_):
-        if self.previewSection.isHidden():
+        if self.body.currentIndex()!=0:
             return
         target_key = ('target','input','adapted')[self.targetDesignViewComboBox.currentIndex()]
         if target_key=='target' and 'target' not in self.pixmaps:
@@ -586,8 +800,12 @@ class HolographyWindow(ExperimentWindow):
         camera_key = ('camera','raw','rectified')[self.cameraDesignViewComboBox.currentIndex()]
         if camera_key=='camera' and 'camera' not in self.pixmaps:
             camera_key='raw'
+        if self.comparing:
+            self.targetCompareTitle.setText({'target':'训练目标','input':'输入原图','adapted':'适配后目标'}[target_key])
+            self.cameraCompareTitle.setText({'camera':'实拍重建','raw':'CCD 原图','rectified':'校正结果'}[camera_key])
+            self.cameraCompare.setToolTip(self.cameraPreview.toolTip())
         for name,key in (('target',target_key),('simulation','simulation'),('camera',camera_key)):
-            label = getattr(self,name+'Preview')
+            label = getattr(self,name+('Compare' if self.comparing else 'Preview'))
             pixmap = self.pixmaps.get(key)
             if pixmap is None:
                 label.setText('等待结果' if key!='rectified' else '暂无有效校正结果（查看悬停提示）')
@@ -608,9 +826,22 @@ class HolographyWindow(ExperimentWindow):
             if self.cameraProfileComboBox.currentIndex()==0 and not self.settings.profile and parameters.get('camera',{}).get('pixel_size_um'):
                 self.settings.changed('camera_profile')
 
+    def update_navigation(self):
+        compact = self.width()<1030
+        self.navigation.setVisible(not compact)
+        self.operation.setVisible(compact)
+        self.operationLabel.setVisible(compact)
+        self.parameterScroll.setFixedWidth(324 if compact else 348)
+        for label,field,choices in ((self.generationLabel,self.generationMethod,('generate','direct')),
+                                    (self.geometryTypeLabel,self.geometryType,('geometry','registration'))):
+            show = not compact and self.task in choices
+            label.setVisible(show)
+            field.setVisible(show)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if hasattr(self,'pixmaps'):
+        if hasattr(self,'task_buttons'):
+            self.update_navigation()
             self.refresh_previews()
 
     def closeEvent(self, event):

@@ -254,6 +254,7 @@ class HolographyController(QtCore.QObject):
         else:
             w.ccd_detail.focus.hide()
             self.result_path = self.pending_alignment = None
+            ui.begin_task()
             ui.alignmentSummary.setText('等待测量。')
         self.geometry_result = self.alignment_result = None
         self.config = config
@@ -363,6 +364,8 @@ class HolographyController(QtCore.QObject):
             self.worker_error = message.get('message','训练失败')
         elif kind == 'progress':
             self.dialog.progress.setValue(int(message['value']))
+            if message.get('message') and not self.focus_only:
+                self.dialog.message('运行中',message['message'])
         elif kind == 'metrics':
             self.dialog.update_metrics(message)
         elif kind == 'focus_sample' and self.focus_only and not self.stopping:
@@ -627,7 +630,8 @@ class HolographyController(QtCore.QObject):
             except (OSError,ValueError,KeyError,TypeError) as exc:
                 self.worker_error = '无法读取对准结果：'+str(exc)
                 success = False
-        if self.focus_only:
+        focus_only = self.focus_only
+        if focus_only:
             self.focus_only = False
             self.config, self.geometry_result, self.alignment_result = self.previous_task
             self.window.ccd_detail.focus.finish(success, self.stopping, self.worker_error)
@@ -640,6 +644,8 @@ class HolographyController(QtCore.QObject):
         self.log(('完成。'+('已恢复原显示。' if had_hardware else '') if success else '任务已停止：'+(self.worker_error or state)))
         self.dialog.progress.setValue(100 if success else 0)
         self.dialog.update_controls()
+        if not focus_only:
+            self.dialog.task_finished(success,self.stopping)
         self.window.update_actions()
         if self.disconnect_after or self.window.closing:
             self.disconnect_after = False

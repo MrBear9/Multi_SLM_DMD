@@ -17,6 +17,32 @@ def fitted_scale(viewport_size, extent):
                           (viewport_size.height() - 4) / extent.height()))
 
 
+def draw_calibration_axes(painter, axes):
+    # Map before resetting the painter so labels stay upright under CCD flips/rotation.
+    origin, *ends = [painter.transform().map(QtCore.QPointF(*p)) for p in axes]
+    painter.resetTransform()
+    painter.setRenderHint(QtGui.QPainter.Antialiasing)
+    for end, name, color in zip(ends,('+X','+Y'),('#ff6060','#38dfff')):
+        line = QtCore.QLineF(origin,end)
+        if line.isNull():
+            continue
+        unit = (end-origin)/line.length()
+        normal = QtCore.QPointF(-unit.y(),unit.x())
+        tip = origin + unit*max(28.,min(78.,line.length()))
+        base = tip-unit*10
+        painter.setPen(QtGui.QPen(QtGui.QColor(color),2))
+        painter.setBrush(QtGui.QColor(color))
+        painter.drawLine(origin,tip)
+        painter.drawPolygon(QtGui.QPolygonF([tip,base+normal*4,base-normal*4]))
+        center = tip+unit*16
+        box = QtCore.QRectF(center.x()-13,center.y()-10,26,20)
+        painter.fillRect(box,QtGui.QColor(0,0,0,190))
+        painter.drawText(box,QtCore.Qt.AlignCenter,name)
+    painter.setPen(QtCore.Qt.black)
+    painter.setBrush(QtCore.Qt.white)
+    painter.drawEllipse(origin,4.,4.)
+
+
 class CcdDetailView(QtWidgets.QGraphicsView):
     viewChanged = QtCore.pyqtSignal()
     roiChanged = QtCore.pyqtSignal(object)
@@ -172,29 +198,7 @@ class CcdDetailView(QtWidgets.QGraphicsView):
                 painter.drawText(max(4,anchor.x()),max(18,anchor.y()-8),label)
                 painter.restore()
         if labels and self.calibration_axes:
-            # Map before resetting the painter so labels stay upright under CCD flips/rotation.
-            origin, *ends = [painter.transform().map(QtCore.QPointF(*p)) for p in self.calibration_axes]
-            painter.resetTransform()
-            painter.setRenderHint(QtGui.QPainter.Antialiasing)
-            for end, name, color in zip(ends,('+X','+Y'),('#ff6060','#38dfff')):
-                line = QtCore.QLineF(origin,end)
-                if line.isNull():
-                    continue
-                unit = (end-origin)/line.length()
-                normal = QtCore.QPointF(-unit.y(),unit.x())
-                tip = origin + unit*max(28.,min(78.,line.length()))
-                base = tip-unit*10
-                painter.setPen(QtGui.QPen(QtGui.QColor(color),2))
-                painter.setBrush(QtGui.QColor(color))
-                painter.drawLine(origin,tip)
-                painter.drawPolygon(QtGui.QPolygonF([tip,base+normal*4,base-normal*4]))
-                center = tip+unit*16
-                box = QtCore.QRectF(center.x()-13,center.y()-10,26,20)
-                painter.fillRect(box,QtGui.QColor(0,0,0,190))
-                painter.drawText(box,QtCore.Qt.AlignCenter,name)
-            painter.setPen(QtCore.Qt.black)
-            painter.setBrush(QtCore.Qt.white)
-            painter.drawEllipse(origin,4.,4.)
+            draw_calibration_axes(painter,self.calibration_axes)
         painter.restore()
 
     def _handles(self):

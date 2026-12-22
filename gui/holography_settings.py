@@ -9,7 +9,7 @@ from PIL import Image
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from ..holography.config import HolographyConfig
-from ..holography.geometry import observation_matrix, roi_info, signature, validate_profile, validate_pattern_profile
+from ..holography.geometry import observation_matrix, project, roi_info, signature, validate_profile, validate_pattern_profile
 from ..holography.target import prepare_target
 from ..holography.camera import rectify
 
@@ -57,6 +57,7 @@ class HolographySettings(QtCore.QObject):
         self.aligned = {}
         self.registration_frame = None
         self.pending = None
+        self.can_apply = False
         self.raw_path = None
         self.loading = False
         self.last_geometry_signature = None
@@ -91,12 +92,9 @@ class HolographySettings(QtCore.QObject):
                        u.direct_scan.toggled,u.direct_start_um.valueChanged,u.direct_stop_um.valueChanged,
                        u.direct_roi_width.valueChanged,u.direct_roi_height.valueChanged):
             signal.connect(self.roi_changed)
-        u.geometryStartButton.setText('开始点阵标定')
         u.geometryStartButton.clicked.connect(lambda: u.guarded(lambda: u.controller.start('dot_array')))
         u.matchTargetPhysicalButton.clicked.connect(self.match_target_physical)
         u.matchGeometryRangeButton.clicked.connect(self.match_geometry_range)
-        u.geometryLoadButton.clicked.connect(lambda: u.guarded(self.load_profile))
-        u.geometrySaveButton.clicked.connect(lambda: u.guarded(self.save_profile))
         u.applyGeometryButton.clicked.connect(lambda: u.guarded(self.apply_profile))
         u.showTargetRoiCheckBox.toggled.connect(self.update_camera)
         u.show_observation_fov.toggled.connect(self.update_camera)
@@ -226,9 +224,9 @@ class HolographySettings(QtCore.QObject):
         finally:
             self.loading = False
         u.update_grid_report()
+        self.update_profile_status()
         self.update_controls()
         self.preview_timer.start(150)
-        self.update_profile_status()
         self.update_camera()
         self.ui.lut_panel.refresh()
 
@@ -313,6 +311,7 @@ class HolographySettings(QtCore.QObject):
                 self.ui.magnificationSourceComboBox.setCurrentIndex(0)
             self.ui.log.appendPlainText('手动修改映射：已退出实测矩阵，请重新确认或应用标定文件。')
         self.update_profile_status()
+        self.ui.update_actions()
         self.update_camera()
 
     def update_controls(self):
@@ -333,16 +332,20 @@ class HolographySettings(QtCore.QObject):
         u.geometryStartButton.setToolTip('自动模式依次用 25 点定向、49 点拟合、9×9 独立验证。指定单一点数时沿用原两幅点阵流程。')
         u.geometryLoadButton.setEnabled(not running)
         u.geometrySaveButton.setEnabled(not running and bool(self.pending or self.profile))
-        u.registerTargetButton.setEnabled(not running and u.mode.currentIndex()!=2)
-        u.inspectRegistrationButton.setEnabled(not running and self.registration_frame is not None and
-                                              (self.pending or {}).get('kind')=='target_registration')
-        u.applyGeometryButton.setEnabled(not running and bool(self.pending and self.pending.get('validated')))
+        u.inspectRegistrationButton.setVisible(self.registration_frame is not None and
+                                               (self.pending or {}).get('kind')=='target_registration')
+        u.applyGeometryButton.setEnabled(not running and self.can_apply)
         u.group1.setEnabled(True)  # Capture parameters also govern the geometry button.
         u.cameraCenterButton.setEnabled(not running)
-        u.manualMappingGroup.setTitle('手动映射（编辑后退出实测矩阵）')
-        file_target=u.target_kind.currentIndex()==0
-        for name in ('target','targetBrowse','targetFitModeComboBox'):
-            getattr(u,name).setEnabled(file_target and u.operation.currentIndex()!=2)
+        file_target=u.task=='direct' or u.target_kind.currentIndex()==0
+        for name in ('target','targetBrowse'):
+            getattr(u,name).setVisible(file_target)
+            getattr(u,name).setEnabled(file_target)
+        for field in (u.targetFitModeComboBox,u.targetFitModeComboBoxCaption):
+            field.setVisible(file_target and u.task!='direct')
+        u.score_border_px.setVisible(bool(u.seed_result.text()) or u.task=='registration')
+        u.score_border_pxLabel.setVisible(not u.score_border_px.isHidden())
+        u.update_actions()
 
     def current_hardware(self):
         w = self.ui.controller.window
@@ -371,9 +374,29 @@ class HolographySettings(QtCore.QObject):
 
     def roi_changed(self, *_):
         if not self.loading:
+            if self.sender() is self.ui.seed_result:
+                self.update_controls()
             self.ui.update_direct_summary()
             self.preview_timer.start(150)
             self.update_camera()
+
+    def preview_config(self):
+        c = self.profile_config()
+        # Opening point calibration from Direct-SGD must keep its physical ROI visible.
+        if c.operation=='geometry' and self.ui.generationMethod.currentIndex()==1:
+            return replace(c,operation='direct')
+        return c
+
+    def preview_mapping(self):
+        config = self.preview_config()
+        if self.aligned and config.mode=='dual' and config.operation=='alignment':
+            # SLM2 is the output-side reference, never a dual-layer calibration.
+            profile = self.aligned['slm2']
+            config = config.alignment_probe('slm2')
+            if config.array_focus_scan and 'focus_distance_mm' in profile:
+                config.slm2_distance_mm = profile['focus_distance_mm']
+            return config, profile, True
+        return config, self.pending or self.profile, False
 
     def show_profile(self, profile, path=None):
         if profile.get('schema') not in (1,2) or profile.get('kind') not in ('holography_geometry','slm_pattern_geometry','target_registration'):
@@ -392,56 +415,87 @@ class HolographySettings(QtCore.QObject):
 
     def update_profile_status(self):
         u = self.ui
-        profile = self.pending or self.profile
-        if not profile:
-            u.geometryStatusDisplay.setText('未应用标定 · 可使用手动映射')
-            u.geometryProfileComboBox.setItemText(0,'当前光路 · 未应用标定')
-            return
+        self.can_apply = False
+        for label in (u.measuredCenter, u.measuredPitch, u.measuredOrientation,
+                      u.measuredSize, u.measuredFrame, u.measuredError):
+            label.setText('—')
+        for label in (u.geometryErrorDisplay, u.roiPhysicalSizeDisplay, u.roiCameraBoundsDisplay,
+                      u.calibratedSamplingDisplay, u.geometryCoverageDisplay):
+            label.clear()
+        u.geometryProfileComboBox.setItemText(0,'当前光路 · 未应用标定')
+        u.measuredSizeTitle.setText('目标物理尺寸')
+        u.measuredFrameTitle.setText('原始帧与目标覆盖率')
         try:
-            config = self.profile_config()
-            checker=profile.get('kind')=='slm_pattern_geometry'
-            if checker and not profile.get('target_plane_assumption'):
-                width,height=profile['panel_size_um']
-                config=replace(config,target_width_um=width,target_height_um=height)
-            info = roi_info(profile['matrix'],config,profile['raw_shape'])
-            u.roiPhysicalSizeDisplay.setText(f'{config.target_width_um:g} × {config.target_height_um:g} μm')
+            config, profile, aligned = self.preview_mapping()
+            if not profile:
+                u.geometryStatusDisplay.setText('未应用标定 · 可使用手动映射')
+                u.measuredStatus.setText('暂无实测结果 · 请在「几何标定」完成标定或载入标定文件。')
+                return
+            checker = profile.get('kind')=='slm_pattern_geometry'
+            registered = profile.get('kind')=='target_registration'
+            local = checker and not profile.get('target_plane_assumption')
+            if local:
+                width,height = profile['panel_size_um']
+                target = config
+                config = replace(config,target_width_um=width,target_height_um=height)
+            if local or not profile.get('validated'):
+                # Keep the original diagnostic readout for a partial or failed calibration.
+                info = roi_info(profile['matrix'],config,profile['raw_shape'])
+            else:
+                info = validate_profile(profile,config,hardware=self.current_hardware())
+            size = f'{config.target_width_um:g} × {config.target_height_um:g} μm'
+            u.roiPhysicalSizeDisplay.setText(size)
             u.roiCameraBoundsDisplay.setText(' / '.join(f'{x:.1f}' for x in info['bounds'])+' px（xmin/ymin/xmax/ymax）')
             u.calibratedSamplingDisplay.setText(' × '.join(f'{x:.4g}' for x in info['sampling_um'])+' μm/px（中心）')
-            if profile.get('kind')=='target_registration':
-                validate_profile(profile,config,hardware=self.current_hardware())
-                u.geometryErrorDisplay.setText(f"{profile['inliers']} 个纹理内点 · 中位误差 {profile['median_error_px']:.2f} px")
+            applied = profile == self.profile
+            state = '已应用实测映射' if applied else '验证通过 · 待应用'
+            if registered:
                 from ..holography.target_registration import score_slices
                 shape = profile['reference_shape']
                 y,x = score_slices(shape,profile['score_border_px'],shape,profile.get('target_roi'))
-                u.geometryCoverageDisplay.setText(f"完整目标覆盖 {info['coverage']:.0%} · 评分 ROI {x.stop-x.start}×{y.stop-y.start} px")
-                state = '已应用' if profile==self.profile else '待核对并应用'
-                u.geometryStatusDisplay.setText('目标图配准 · '+state+' · 物理尺度需独立核验')
-                u.geometryProfileComboBox.setItemText(0,'目标图配准 · '+state)
-                return
-            error = np.asarray(profile['validation_errors_px'])
-            u.geometryErrorDisplay.setText(f'独立验证 RMS {np.sqrt(np.mean(error**2)):.3f} / 最大 {error.max():.3f} px')
-            u.geometryCoverageDisplay.setText(f'目标落入 CCD：{info["coverage"]*100:.2f}% · '+
-                ('边缘实测通过' if profile.get('target_validation',{}).get('passed') else '边缘未验证')+
-                f' · 旋转 {info["rotation_deg"]:.2f}° · 镜像：'+('是' if info['mirrored'] else '否'))
-            if checker:
-                u.roiPhysicalSizeDisplay.setText(f'{config.target_width_um:g} × {config.target_height_um:g} μm')
-                u.geometryCoverageDisplay.setText(f'SLM 面外推框在 CCD 内：{info["coverage"]*100:.2f}% · 旋转 {info["rotation_deg"]:.2f}° · 镜像：'+('是' if info['mirrored'] else '否'))
-                if profile.get('target_plane_assumption'):
-                    validate_profile(profile,u.values().resolve_target_size(),hardware=self.current_hardware())
-                    u.geometryStatusDisplay.setText('棋盘格映射 · 假设目标平面 1:1；完整边缘及平面对应未验证')
-                else:
-                    u.geometryStatusDisplay.setText(('棋盘格局部验证通过' if profile.get('validated') else '棋盘格验证未通过')+' · 可带 1:1 平面假设警告应用')
-                u.geometryProfileComboBox.setItemText(0,'棋盘格 · '+('已应用 1:1 假设' if self.profile==profile else '待应用'))
-                return
-            validate_profile(profile,config,hardware=self.current_hardware())
-            state = '已应用实测映射' if self.profile == profile else '验证通过 · 待应用'
-            if profile is self.aligned.get(config.mode) and profile is not self.profile:
-                state = (f'待应用对准结果 · 同步实测范围 {config.target_width_um:g} × {config.target_height_um:g} μm'
-                         f' 和距离 {getattr(config,config.mode+"_distance_mm"):g} mm')
+                error = f"中位误差 {profile['median_error_px']:.2f} px"
+                u.geometryErrorDisplay.setText(f"{profile['inliers']} 个纹理内点 · "+error)
+                coverage = f"完整目标覆盖 {info['coverage']:.0%} · 评分 ROI {x.stop-x.start}×{y.stop-y.start} px"
+                state = '目标图配准 · '+state+' · 物理尺度需独立核验'
+            else:
+                errors = np.asarray(profile['validation_errors_px'],float)
+                error = f'RMS {np.sqrt(np.mean(errors**2)):.3f} / 最大 {errors.max():.3f} px' if errors.size else '—'
+                u.geometryErrorDisplay.setText('独立验证 '+error)
+                coverage = f"完整目标覆盖 {info['coverage']:.2%} · "+(
+                    '边缘实测通过' if profile.get('target_validation',{}).get('passed') else '边缘未验证')
+                if checker:
+                    coverage = f"SLM 面外推框在 CCD 内 {info['coverage']:.2%}"
+                    state = ('棋盘格局部验证通过 · 待确认目标平面 1:1 假设' if local else
+                             '棋盘格映射 · '+state+' · 假设目标平面 1:1，完整边缘未验证')
+                elif aligned:
+                    state = '完整光路对准 · SLM2 输出侧预览 · 可切换到单片核对并应用'
+                elif profile is self.aligned.get(config.mode) and profile is not self.profile:
+                    state = f'待应用对准结果 · 同步实测范围 {size} 和距离 {getattr(config,config.mode+"_distance_mm"):g} mm'
+            orientation = f"{info['rotation_deg']:+.2f}° · "+('镜像' if info['mirrored'] else '无镜像')
+            u.geometryCoverageDisplay.setText(coverage+' · 旋转 '+orientation)
+            if not profile.get('validated'):
+                validate_profile(profile,config,hardware=self.current_hardware())
+            if local:
+                validate_pattern_profile(profile,target,hardware=self.current_hardware(),require_assumption=False)
+                u.measuredSizeTitle.setText('SLM 面物理尺寸')
+                u.measuredFrameTitle.setText('原始帧与外推覆盖率')
+            cx,cy = project(profile['matrix'],[[0,0]])[0]
+            sx,sy = info['sampling_um']
+            h,w = profile['raw_shape']
+            u.measuredCenter.setText(f'{cx:.2f} / {cy:.2f} px')
+            u.measuredPitch.setText(f'{sx:.5g} / {sy:.5g} μm/px')
+            u.measuredOrientation.setText(orientation)
+            u.measuredSize.setText(size)
+            u.measuredFrame.setText(f"{w} × {h} px · {info['coverage']:.2%}")
+            u.measuredError.setText(error)
+            u.measuredStatus.setText(state if aligned else config.mode.upper()+' · '+state)
             u.geometryStatusDisplay.setText(state)
-        except (ValueError,KeyError,TypeError) as exc:
+            u.geometryProfileComboBox.setItemText(0,'当前光路 · '+('已应用实测映射' if applied else '待应用'))
+            self.can_apply = profile is self.pending
+        except (ValueError,KeyError,TypeError,IndexError) as exc:
             u.geometryStatusDisplay.setText(str(exc))
-        u.geometryProfileComboBox.setItemText(0,'当前光路 · '+('已应用（修改参数后需核验）' if self.profile else '未应用标定'))
+            u.measuredStatus.setText('结果不适用 · '+str(exc))
+            u.geometryProfileComboBox.setItemText(0,'当前光路 · 结果不适用')
 
     def apply_profile(self):
         if self.ui.controller.active or self.pending is None:
@@ -472,12 +526,14 @@ class HolographySettings(QtCore.QObject):
             self.changed()
             validate_profile(self.pending,u.values().resolve_target_size(),hardware=self.current_hardware())
         self.profile = self.pending
+        self.ui.return_mode = None
         with QtCore.QSignalBlocker(self.ui.magnificationSourceComboBox):
             self.ui.magnificationSourceComboBox.setCurrentIndex(1)
         self.ui.mapping_confirmed.setChecked(True)
         self.ui.cameraDesignViewComboBox.setCurrentIndex(1)
         self.update_profile_status()
         self.update_camera()
+        self.ui.update_actions()
         self.ui.log.appendPlainText('已应用目标坐标 → 相机原始像素映射；未更改传感器 ROI。')
 
     def load_profile(self):
@@ -494,6 +550,7 @@ class HolographySettings(QtCore.QObject):
                         raise ValueError('该对准结果不包含完整的分阶段标定。')
                 self.aligned = layers
                 profile = layers[mode]
+            self.ui.select_task('registration' if profile.get('kind')=='target_registration' else 'geometry')
             self.show_profile(profile,path)
             self.ui.log.appendPlainText('已载入几何结果，核验后点击应用：'+path)
 
@@ -535,6 +592,12 @@ class HolographySettings(QtCore.QObject):
         u = self.ui
         try:
             config = u.values().resolve_target_size()
+            if not config.target and (config.operation=='direct' or config.target_kind=='file'):
+                u.inputImageSizeDisplay.clear()
+                u.pixmaps.pop('input',None)
+                u.pixmaps.pop('adapted',None)
+                u.refresh_previews()
+                return
             if config.operation == 'direct' or (config.operation == 'feedback' and config.seed_result):
                 from ..holography.direct_plan import direct_target,training_shape
                 from ..holography.target_registration import seed_record,seed_sampling,feedback_target
@@ -585,10 +648,9 @@ class HolographySettings(QtCore.QObject):
                 return
             u.pixmaps.pop('raw',None)
             raw = np.load(self.raw_path, mmap_mode='r',allow_pickle=False)
-            config = self.profile_config()
+            config, profile, _ = self.preview_mapping()
             from ..holography.acquisition import sync_levels
             sync_levels(config, {}, raw)
-            profile = self.pending or self.profile
             if profile:
                 # A failed profile may be visualised, but never used for rectification.
                 matrix = np.asarray(profile['matrix'])
@@ -625,7 +687,6 @@ class HolographySettings(QtCore.QObject):
                     else:
                         overlays.append((outer['quad'],'#ffb020',QtCore.Qt.DashLine))
                 if profile and profile.get('measured_hull_um'):
-                    from ..holography.geometry import project
                     hull=project(matrix,profile['measured_hull_um'])
                     overlays.append((hull,'#00bfff',QtCore.Qt.DashLine))
                 if profile and profile.get('probe_size_um'):
@@ -638,6 +699,11 @@ class HolographySettings(QtCore.QObject):
                     for polygon,color,style in overlays:
                         painter.setPen(QtGui.QPen(QtGui.QColor(color),2,style))
                         painter.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(x/stride,y/stride) for x,y in polygon]))
+                    if profile and profile.get('validated') and list(raw.shape[:2])==profile.get('raw_shape'):
+                        from .ccd_geometry_overlay import calibration_axes
+                        from .ccd_detail_view import draw_calibration_axes
+                        painter.scale(1/stride,1/stride)
+                        draw_calibration_axes(painter,calibration_axes(matrix,config))
                 finally:
                     painter.end()
             u.pixmaps['raw'] = QtGui.QPixmap.fromImage(pixmap)
