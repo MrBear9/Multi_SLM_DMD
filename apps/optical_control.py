@@ -43,7 +43,11 @@ def main(argv=None):
     except Exception as exc:
         print(f'启动失败：{exc}', file=sys.stderr)
         return 1
-    window.show()
+    available = app.primaryScreen().availableGeometry().size()
+    if window.width() > available.width() or window.height() > available.height():
+        window.showMaximized()
+    else:
+        window.show()
     return app.exec_()
 
 

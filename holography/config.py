@@ -116,8 +116,9 @@ class HolographyConfig:
     geometry_auto_exposure: bool = False
     array_focus_scan: bool = False
     focus_range_percent: float = 20.
-    focus_coarse_step_mm: float = 5.
-    focus_tolerance_mm: float = 2.
+    focus_coarse_step_mm: float = 2.
+    focus_fine_step_mm: float = .1
+    focus_tolerance_mm: float = .5
     geometry_exposure_target: float = .65
     geometry_movement_check: bool = True
     geometry_ring_radius: float = 100.
@@ -333,6 +334,8 @@ class HolographyConfig:
             raise ValueError('聚焦测试扫描范围须为 ±0.1%～±99.9%。')
         if not .1 <= self.focus_coarse_step_mm <= 10000:
             raise ValueError('聚焦测试粗扫步长须为 0.1～10000 mm。')
+        if not .01 <= self.focus_fine_step_mm <= 100:
+            raise ValueError('聚焦测试精扫步长须为 0.01～100 mm。')
         target = getattr(self, self.mode+'_distance_mm')
         span = target*self.focus_range_percent/100
         low, high = max(.1, round(target-span, 3)), min(10000., round(target+span, 3))

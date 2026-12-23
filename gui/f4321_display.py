@@ -8,6 +8,7 @@ from ..devices.zkwx_slm.sdk import Monitor
 from ..utils.dmd_images import DmdImageOptions, prepare_image
 from ..utils.image_transforms import ImageTransform
 from .configuration import input_path
+from .image_sequence import verify_frame
 
 
 class F4321DisplayAdapter:
@@ -74,6 +75,10 @@ class F4321DisplayAdapter:
         for index, path in enumerate(self.paths):
             if cancel and cancel():
                 raise RuntimeError('已取消 F4321 图像准备。')
+            try:
+                verify_frame('dmd', path, None)
+            except Exception as exc:
+                raise ValueError(f'F4321 第 {index+1} 张（{path.name}）读取失败：{exc}') from exc
             with prepare_image(path, options) as converted:
                 with transform.apply_pil(converted) as image:
                     if image.width > width or image.height > height:

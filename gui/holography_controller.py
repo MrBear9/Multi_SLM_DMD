@@ -12,14 +12,38 @@ from PIL import Image
 from PyQt5 import QtCore
 
 from ..holography.config import HolographyConfig
+from .dmd_imaging import DmdImagingTask
 from .holography_hardware import HardwareBridge, CaptureTask
 from .configuration import read_values
 from ..holography.direct_plan import phase_shape
 
 
 class HolographyCaptureTask(CaptureTask):
+    def monitor_focus(self):
+        from ..holography.focus_scan import focus_changed
+        from ..holography.geometry_exposure import verify_locked_exposure
+        report = self.payload['report']
+        xy = np.asarray(self.payload['centers'], dtype=float)
+        background = np.load(self.root/'captures'/'focus_background'/'raw.npy', allow_pickle=False)
+        # No SDK parameter changes, SLM uploads or disk writes while holding.
+        watch = replace(self.config, settle_seconds=.12, discard_frames=0)
+        changed = 0
+        while not self.isInterruptionRequested() and changed < 2:
+            raw, metadata, _ = self.io('capture', watch)
+            frame = metadata[0]
+            if frame.get('auto'):
+                raise ValueError('聚焦监测期间相机没有保持固定曝光。')
+            verify_locked_exposure(report['exposure_us'], frame.get('exposure', report['exposure_us']))
+            moved = frame.get('saturated_fraction', 0.) >= .001 or focus_changed(
+                raw, background, xy, self.payload['white'], report['reference_score'])
+            changed = changed+1 if moved else 0
+        return {}
+
     def run(self):
         try:
+            if self.payload.get('type') == 'focus_hold':
+                self.result = self.monitor_focus()
+                return
             # Read back SDK state, fail if auto exposure is still enabled.
             parameters = self.io('parameters', (self.settings['ccdExposureSpinBox'], self.settings['ccdGainSpinBox'], False))
             if parameters.get('auto'):
@@ -70,7 +94,7 @@ class HolographyController(QtCore.QObject):
 
     @property
     def hardware_active(self):
-        return self.active and self.config is not None and self.config.live
+        return self.active and (self.focus_only or self.config is not None and self.config.live)
 
     def ensure_dialog(self):
         from .holography_window import HolographyWindow
@@ -115,6 +139,77 @@ class HolographyController(QtCore.QObject):
     def log(self, message):
         if self.dialog is not None:
             self.dialog.log.appendPlainText(message)
+
+    def hardware_settings(self):
+        w = self.window
+        w.stop_device_activity()
+        settings = read_values(w)
+        # Preserve SDK precision instead of rewriting rounded UI values.
+        settings.update(ccdExposureSpinBox=w.camera_parameters['exposure'],
+                        ccdGainSpinBox=w.camera_parameters['gain'],
+                        ccdAutoExposureCheckBox=w.camera_parameters.get('auto', False))
+        return settings
+
+    def start_imaging(self):
+        from ..holography.acquisition import sync_levels
+        from ..holography.dmd_imaging import focal_length
+        w = self.window
+        w.inputs.check_idle()
+        if self.active:
+            raise ValueError('请先完成当前全息任务。')
+        if w.network_dmd() is not None or not {'dmd', 'slm2'} <= w.devices.keys():
+            raise ValueError('辅助成像需要普通显示器 DMD 和 SLM2。')
+        if w.demo or not w.camera_ready or w.camera is None or not w.camera.isRunning():
+            raise ValueError('请连接真实 CCD 并等待采集就绪。')
+        ui = self.ensure_dialog()
+        # Borrow only camera and panel settings. No worker job or calibration result.
+        c = replace(ui.values(), mode='slm2', operation='geometry', geometry_method='probes',
+                    geometry_search_roi={}, average_frames=1)
+        packet = w.camera_preview_packet
+        sync_levels(c, w.camera_parameters, packet[0] if packet else None)
+        nominal = focal_length(c)
+        dmd = w.devices['dmd'].display
+        if not (64 <= c.align_dmd_width <= dmd.width and 64 <= c.align_dmd_height <= dmd.height):
+            raise ValueError('DMD 参考区域尺寸无效或超出面板。')
+        c.discard_frames = 0 if w.camera_parameters.get('camera', {}).get('vendor') == 'ToupTek' else min(1, c.discard_frames)
+        c.settle_seconds = min(.1, c.settle_seconds)
+        if not (c.geometry_auto_exposure and w.camera_parameters.get('exposure_range')):
+            self.validate_exposure(c.exposure_for(w.camera_parameters['exposure']))
+        settings = self.hardware_settings()
+        self.bridge.directory = tempfile.TemporaryDirectory(prefix='dmd_imaging_')
+        task = DmdImagingTask(c, Path(self.bridge.directory.name), settings, w.camera_parameters.copy(), self)
+        self.capture_task = self.bridge.task = task
+        self.focus_only, self.stopping = True, False
+        ui.hide()
+        panel = w.ccd_detail.focus
+        panel.begin_imaging(c, nominal)
+        task.requested.connect(self.bridge.dispatch)
+        task.progress.connect(panel.display)
+        task.finished.connect(self.finish_imaging)
+        w.update_actions()
+        task.start()
+
+    def finish_imaging(self):
+        task = self.capture_task
+        if not isinstance(task, DmdImagingTask) or (not self.stopping and self.sender() is not task):
+            return
+        panel = self.window.ccd_detail.focus
+        if not self.stopping and task.result is not None:
+            f, warning = task.result
+            panel.display(f'保持焦距 {f:.3f} mm' + ('  ·  '+warning if warning else ''),
+                          '#ffcd75' if warning else '#63f7a5')
+            # Keep the display reservation, without a polling thread, until exit.
+            return
+        self.capture_task = self.bridge.task = None
+        self.focus_only = False
+        error = self.restore_hardware(task.settings)
+        if not self.stopping or error:
+            panel.display(error or task.error, '#ffb190', 26)
+            panel.exit.setEnabled(True)
+        else:
+            panel.hide()
+        task.deleteLater()
+        self.finish_devices()
 
     def start(self, operation=None, *, array_count=None, focus_key=None):
         if self.active:
@@ -227,14 +322,7 @@ class HolographyController(QtCore.QObject):
             if config.geometry_profile:
                 from ..holography.geometry import validate_profile
                 validate_profile(config.geometry_profile, config, hardware=self.hardware_signature())
-        if config.live:
-            w.stop_device_activity()
-        self.original = read_values(w) if config.live else None
-        if self.original is not None:
-            # Preserve SDK precision instead of rewriting rounded UI values.
-            self.original['ccdExposureSpinBox'] = w.camera_parameters['exposure']
-            self.original['ccdGainSpinBox'] = w.camera_parameters['gain']
-            self.original['ccdAutoExposureCheckBox'] = w.camera_parameters.get('auto',False)
+        self.original = self.hardware_settings() if config.live else None
         root = Path(ui.outputPath.text().strip()).resolve() / (datetime.now().strftime('%Y%m%d_%H%M%S')+'_'+uuid4().hex[:6])
         root.mkdir(parents=True, exist_ok=False)
         self.root = root
@@ -372,6 +460,11 @@ class HolographyController(QtCore.QObject):
             self.window.ccd_detail.focus.sample(message['distance_mm'], message['best_mm'])
         elif kind == 'focus_repeat' and self.focus_only and not self.stopping:
             self.window.ccd_detail.focus.repeat(message)
+        elif kind == 'focus_hold' and not self.stopping:
+            if not self.focus_only or not self.hardware_active or self.capture_task is not None:
+                raise ValueError('当前任务无法进入聚焦监测。')
+            self.window.ccd_detail.focus.hold(message['report'])
+            self.start_capture(self.original, message)
         elif kind == 'geometry_exposure_locked':
             if self.stopping or self.process_done:
                 return
@@ -494,11 +587,7 @@ class HolographyController(QtCore.QObject):
             payload = {'paths':paths,'capture_path':str(self.safe_path(message['capture_path']))}
             if 'probe_roi' in message:
                 payload['probe_roi'] = message['probe_roi']
-            task = HolographyCaptureTask(self.config,self.root,settings,payload,self)
-            self.capture_task = self.bridge.task = task
-            task.requested.connect(self.bridge.dispatch)
-            task.finished.connect(self.finished_capture)
-            task.start()
+            self.start_capture(settings, payload)
         elif kind == 'geometry_select':
             if self.stopping:
                 return
@@ -506,6 +595,13 @@ class HolographyController(QtCore.QObject):
                 from .geometry_point_selection import GeometryPointSelection
                 self.point_selection = GeometryPointSelection(self)
             self.point_selection.begin(message)
+
+    def start_capture(self, settings, payload):
+        task = HolographyCaptureTask(self.config,self.root,settings,payload,self)
+        self.capture_task = self.bridge.task = task
+        task.requested.connect(self.bridge.dispatch)
+        task.finished.connect(self.finished_capture)
+        task.start()
 
     def finished_capture(self):
         task = self.capture_task
@@ -539,6 +635,9 @@ class HolographyController(QtCore.QObject):
         if not self.active:
             return
         self.stopping = True
+        if isinstance(self.capture_task, DmdImagingTask) and self.capture_task.isFinished():
+            self.finish_imaging()
+            return
         if self.point_selection is not None:
             self.point_selection.finish()
         if self.capture_task is not None:
@@ -554,28 +653,32 @@ class HolographyController(QtCore.QObject):
         if self.process is process and process.state()!=QtCore.QProcess.NotRunning:
             process.kill()
 
-    def cleanup(self):
-        if self.capture_task is not None:
-            return
-        if self.point_selection is not None:
-            self.point_selection.finish()
-        success = self.exit_code==0 and self.received_result and not self.worker_error and not self.stopping
-        had_hardware = self.original is not None
-        if had_hardware:
-            try:
-                self.bridge.restore(self.original)
-            except Exception as exc:
-                self.worker_error += '；恢复显示失败：'+str(exc)
-                success = False
-            if self.window.camera is not None:
-                self.window.camera.submit('parameters',self.original['ccdExposureSpinBox'],
-                                          self.original['ccdGainSpinBox'],self.original['ccdAutoExposureCheckBox'])
+    def restore_hardware(self, original):
+        error = ''
+        try:
+            self.bridge.restore(original)
+        except Exception as exc:
+            error = '恢复显示失败：'+str(exc)
+        if self.window.camera is not None:
+            self.window.camera.submit('parameters',original['ccdExposureSpinBox'],
+                                      original['ccdGainSpinBox'],original['ccdAutoExposureCheckBox'])
         if self.bridge.directory is not None:
             try:
                 self.bridge.directory.cleanup()
             except OSError as exc:
                 self.log('临时显示文件仍被 SDK 占用：'+str(exc))
             self.bridge.directory = None
+        return error
+
+    def cleanup(self):
+        if self.capture_task is not None:
+            return
+        if self.point_selection is not None:
+            self.point_selection.finish()
+        had_hardware = self.original is not None
+        if had_hardware:
+            self.worker_error += self.restore_hardware(self.original)
+        success = self.exit_code==0 and self.received_result and not self.worker_error and not self.stopping
         process,self.process = self.process,None
         if process is not None:
             process.deleteLater()
@@ -646,6 +749,9 @@ class HolographyController(QtCore.QObject):
         self.dialog.update_controls()
         if not focus_only:
             self.dialog.task_finished(success,self.stopping)
+        self.finish_devices()
+
+    def finish_devices(self):
         self.window.update_actions()
         if self.disconnect_after or self.window.closing:
             self.disconnect_after = False

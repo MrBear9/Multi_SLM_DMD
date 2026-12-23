@@ -3220,7 +3220,7 @@ QFrame[deviceSection="true"] {border:none;border-radius:0;border-top:1px solid #
             <item>
              <widget class="QLabel" name="focus_range_percentLabel">
               <property name="text">
-               <string>聚焦测试扫描范围</string>
+               <string>扫描范围</string>
               </property>
              </widget>
             </item>
@@ -3252,7 +3252,7 @@ QFrame[deviceSection="true"] {border:none;border-radius:0;border-top:1px solid #
             <item>
              <widget class="QLabel" name="focus_coarse_step_mmLabel">
               <property name="text">
-               <string>聚焦测试粗扫步长</string>
+               <string>粗扫步长</string>
               </property>
              </widget>
             </item>
@@ -3274,21 +3274,36 @@ QFrame[deviceSection="true"] {border:none;border-radius:0;border-top:1px solid #
                <double>0.5</double>
               </property>
               <property name="value">
-               <double>5</double>
+               <double>2</double>
               </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="focus_fine_step_mmLabel">
+              <property name="text"><string>精扫步长</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QDoubleSpinBox" name="focus_fine_step_mm">
+              <property name="toolTip"><string>仅用于独立聚焦。逐步缩小搜索步长至此值，最大采用粗扫步长。步长越小，测量次数通常越多，不代表实际测距精度。</string></property>
+              <property name="suffix"><string> mm</string></property>
+              <property name="minimum"><double>0.01</double></property>
+              <property name="maximum"><double>100</double></property>
+              <property name="singleStep"><double>0.05</double></property>
+              <property name="value"><double>0.1</double></property>
              </widget>
             </item>
             <item>
              <widget class="QLabel" name="focus_tolerance_mmLabel">
               <property name="text">
-               <string>聚焦测试误差阈值</string>
+               <string>达标误差阈值</string>
               </property>
              </widget>
             </item>
             <item>
              <widget class="QDoubleSpinBox" name="focus_tolerance_mm">
               <property name="toolTip">
-               <string>仅用于 SLM 测试图案中的自动扫描。最佳聚焦距离与配置距离的绝对误差小于此值时，CCD 详情页显示绿色提示。</string>
+               <string>绝对误差小于此值时，CCD 详情页显示绿色提示。达标后继续保持和监测，不改变精扫步长。</string>
               </property>
               <property name="suffix">
                <string> mm</string>
@@ -3303,7 +3318,7 @@ QFrame[deviceSection="true"] {border:none;border-radius:0;border-top:1px solid #
                <double>0.1</double>
               </property>
               <property name="value">
-               <double>2</double>
+               <double>0.5</double>
               </property>
              </widget>
             </item>

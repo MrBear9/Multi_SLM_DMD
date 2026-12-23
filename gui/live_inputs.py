@@ -14,7 +14,7 @@ from PyQt5 import QtCore, QtWidgets
 
 from .configuration import input_path, read_values
 from .array_preview import ArrayPreview, preview_white
-from ..devices.zkwx_slm import controller as images
+from .image_sequence import FrameError, indexed_paths, verify_frame
 
 HOLOGRAPHY_PATTERNS = {'聚焦 / 菲涅尔': 'focus', '圆形相位区': 'disk', '轴锥': 'axicon'}
 MANUAL_FRESNEL = '菲涅尔（手动周期）'
@@ -33,6 +33,8 @@ class LiveInputs:
         self.tests = {}
         self.remembered_frames = {}
         self.remembered_tests = {}
+        self.loaded_sources = {}
+        self.source_sizes = {}
         self.initial_black = set()
         self.quality_time = 0.
         self.quality_hint = ''
@@ -69,11 +71,8 @@ class LiveInputs:
         # Changing any optical pattern invalidates an outstanding exposure.
         if w.camera is not None:
             w.camera.submit('cancel_captures')
-        if w.slm_capture_running():
-            source = w.slm_capture_source()
-            w.pause(source)
-        if w.synchronizeDmdCcdCheckBox.isChecked():
-            w.pause('dmd')
+        if w.sync_capture_running():
+            w.pause(w.capture_source())
 
     def choose_inputs(self, key, *_):
         w = self.window
@@ -99,25 +98,35 @@ class LiveInputs:
             selections[target] = path
         self.import_safely(selections)
 
-    def read_paths(self, key, text, values):
+    def prepare_index(self, key, index, values, paths=None):
+        """Prepare a candidate without changing either device of a synced pair."""
         w = self.window
-        paths = images.collect_images(input_path(text), None, None)
-        if not paths:
-            raise ValueError('未找到可用图像。')
-        native_size = None
-        for path in paths:
-            with Image.open(path) as image:
-                image.verify()
-                if key in ('slm1', 'slm2'):
-                    valid_modes = {'L'} if key == 'slm1' else {'1', 'L', 'I', 'I;16'}
-                    if image.mode not in valid_modes:
-                        raise ValueError(f'{key.upper()} 相位图格式不正确：{path.name} ({image.mode})')
-                    if native_size is not None and image.size != native_size:
-                        raise ValueError(f'{key.upper()} 同一路序列的图像尺寸必须一致。')
-                    native_size = image.size
-            # Check every image against the actual connected panel and offsets.
-            w.prepare_frame(key, 0, values, path=path)
-        return paths
+        if paths is None:
+            paths = w.paths[key]
+        path = paths[index]
+        expected = self.source_sizes.get(key) if paths is w.paths[key] else None
+        try:
+            size = verify_frame(key, path, expected)
+            return w.prepare_frame(key, index, values, path=path), size
+        except Exception as exc:
+            raise FrameError(f'{key.upper()} 第 {index + 1} 张（{path.name}）读取失败：{exc}') from exc
+
+    def install_sequence(self, key, paths, index, prepared):
+        w = self.window
+        frame, size = prepared
+        w.paths[key], w.indices[key] = paths, index
+        w.retry_indices.pop(key, None)
+        if key != 'dmd':
+            self.source_sizes[key] = size
+            if key in w.devices:
+                w.devices[key].source_size = size
+        spin = getattr(w, key + 'FrameSpinBox')
+        with QtCore.QSignalBlocker(spin):
+            spin.setRange(1, len(paths))
+            spin.setValue(index + 1)
+        getattr(w, key + 'TotalFramesLabel').setText(f'/ {len(paths)}')
+        self.tests.pop(key, None)
+        w.publish_frame(key, frame)
 
     def import_safely(self, selections):
         try:
@@ -126,10 +135,11 @@ class LiveInputs:
         except Exception as exc:
             w = self.window
             for key in selections:
-                if w.settings is not None:
-                    getattr(w, self.field(key)).setText(w.settings.get(self.field(key), ''))
-            w.statusBar().showMessage('导入失败：' + str(exc))
-            QtWidgets.QMessageBox.warning(w, '图像导入失败', str(exc))
+                field = self.field(key)
+                getattr(w, field).setText((w.settings or self.loaded_sources).get(field, ''))
+            w.statusBar().showMessage(str(exc))
+            if not isinstance(exc, InterruptedError):
+                QtWidgets.QMessageBox.warning(w, '图像导入失败', str(exc))
             w.update_actions()
             return False
 
@@ -160,10 +170,10 @@ class LiveInputs:
             raise ValueError('F4321 请使用现有图像上传流程。')
         self.pause_inputs(selections)
         values = read_values(w)
-        candidates = {key: self.read_paths(key, text, values) for key, text in selections.items()}
+        candidates = {key: indexed_paths(w, key, input_path(text)) for key, text in selections.items()}
         if any(key in candidates for key in ('slm1', 'slm2')) and len(self.group('slm1')) == 2:
             pair = {key: candidates.get(key, w.paths[key]) for key in ('slm1', 'slm2')}
-            if not pair['slm1'] or [p.stem for p in pair['slm1']] != [p.stem for p in pair['slm2']]:
+            if not pair['slm1'] or not w.pairs_match(pair):
                 raise ValueError('双 SLM 新序列的名称和数量不匹配；请用“导入图像…”一起选择两路匹配输入。')
             # If only one path changed, also display frame 1 of its paired device.
             candidates.update(pair)
@@ -172,7 +182,7 @@ class LiveInputs:
             indices = [self.reconnect_index(key, paths, selections[key]) for key, paths in candidates.items()]
             if indices[0] is not None and all(i == indices[0] for i in indices):
                 index = indices[0]
-        prepared = {key: w.prepare_frame(key, index, values, path=paths[index])
+        prepared = {key: self.prepare_index(key, index, values, paths)
                     for key, paths in candidates.items()}
         attempted = []
         try:
@@ -192,19 +202,10 @@ class LiveInputs:
                 raise RuntimeError(f'导入显示失败：{failure}；' + '；'.join(restore_errors)) from failure
             raise
         for key, paths in candidates.items():
-            w.paths[key], w.indices[key] = paths, index
-            if key in w.devices and key != 'dmd':
-                with Image.open(paths[0]) as image:
-                    w.devices[key].source_size = image.size
-            spin = getattr(w, key + 'FrameSpinBox')
-            with QtCore.QSignalBlocker(spin):
-                spin.setRange(1, len(paths))
-                spin.setValue(index + 1)
-            getattr(w, key + 'TotalFramesLabel').setText(f'/ {len(paths)}')
-            self.tests.pop(key, None)
-            w.publish_frame(key, prepared[key])
+            self.install_sequence(key, paths, index, prepared[key])
         for key, text in selections.items():
             getattr(w, self.field(key)).setText(text)
+            self.loaded_sources[self.field(key)] = text
             if w.settings is not None:
                 w.settings[self.field(key)] = text
         w.update_actions()
@@ -289,6 +290,10 @@ class LiveInputs:
         configure = None
         manual = None
         focus = None
+        imaging = None
+        if key in ('dmd', 'slm2'):
+            menu.addSeparator()
+            imaging = menu.addAction('DMD 辅助成像（SLM2 自动微调）')
         if key in ('slm1','slm2'):
             menu.addSeparator()
             menus = {count: menu.addMenu(label) for count, label in ARRAY_LABELS.items()}
@@ -306,7 +311,9 @@ class LiveInputs:
         restore = menu.addAction('恢复当前输入图像')
         restore.setEnabled(bool(w.paths[key]))
         action = menu.exec_(getattr(w, key + 'TestPatternButton').mapToGlobal(QtCore.QPoint(0, 0)))
-        if focus is not None and action == focus:
+        if imaging is not None and action == imaging:
+            w.guard(w.holography.start_imaging)
+        elif focus is not None and action == focus:
             w.guard(partial(w.holography.start, focus_key=key))
         elif manual is not None and action == manual:
             w.guard(partial(self.choose_manual_fresnel,key))
@@ -488,8 +495,9 @@ class LiveInputs:
             self.show_test(key,'全黑',restoring=True)
         else:
             path = w.paths[key][w.indices[key]]
+            prepared, _ = self.prepare_index(key, w.indices[key], values)
             w.devices[key].show(path, values, calibration=True)
-            w.render_frame(key, w.indices[key])
+            w.publish_frame(key, prepared)
 
     def restore_input(self, key):
         self.check_idle()

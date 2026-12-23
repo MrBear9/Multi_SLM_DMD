@@ -138,12 +138,8 @@ class HardwareBridge(QtCore.QObject):
 
     def restore(self, values):
         window = self.window
-        prepared = {key: window.prepare_frame(key, window.indices[key], values)
+        prepared = {key: window.inputs.prepare_index(key, window.indices[key], values)[0]
                     for key in window.devices if window.paths[key] and key not in window.inputs.tests}
-        # Validate all existing input frames as well as the currently displayed one.
-        for key in prepared:
-            for index in range(len(window.paths[key])):
-                window.prepare_frame(key, index, values)
         for key, frame in prepared.items():
             window.devices[key].show(window.paths[key][window.indices[key]], values)
             window.publish_frame(key, frame)

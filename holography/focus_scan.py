@@ -18,25 +18,33 @@ from .sparse_matching import match_layout
 class FocusTrack:
     xy: np.ndarray = None
     distance: float = 0.
-    step: float = 0.
     exposure: float = None
     background: np.ndarray = None
-    age: int = 0
+
+
+@lru_cache(maxsize=36)
+def spot_mask(radius):
+    v, u = np.mgrid[-radius:radius+1, -radius:radius+1]
+    disk = u*u+v*v <= radius**2
+    return disk, u[disk], v[disk]
 
 
 def concentration(raw, background, xy, *, track_white=None):
     """Median inverse effective spot area. In tracking mode update a copy of the centers."""
     distances = np.linalg.norm(xy[:, None]-xy, axis=2)
     np.fill_diagonal(distances, np.inf)
-    radius = int(np.clip(.4*np.median(distances.min(1)), 5, 40))
-    v, u = np.mgrid[-radius:radius+1, -radius:radius+1]
-    r2 = u*u+v*v
-    disk = r2 <= radius**2
+    nearest = distances.min(1)
+    radii = np.full(len(xy), int(np.clip(.4*np.median(nearest), 5, 40)))
+    if track_white is not None:
+        # The asymmetric corner markers are much closer than the normal pitch.
+        radii = np.minimum(radii, np.maximum(5, (.4*nearest).astype(int)))
     scores = []
     image, base = gray_channel(raw), gray_channel(background)
     for i, (x, y) in enumerate(np.rint(xy).astype(int)):
+        radius = radii[i]
         if not (radius<=x<image.shape[1]-radius and radius<=y<image.shape[0]-radius):
             continue
+        disk, u, v = spot_mask(radius)
         area = np.s_[y-radius:y+radius+1, x-radius:x+radius+1]
         patch = image[area].astype(float)-base[area]
         border = patch[~disk]
@@ -48,7 +56,7 @@ def concentration(raw, background, xy, *, track_white=None):
         if track_white is not None:
             if signal.max() < max(.02*track_white, 5*border.std()):
                 continue
-            dx, dy = np.dot(u[disk], power)/total, np.dot(v[disk], power)/total
+            dx, dy = np.dot(u, power)/total, np.dot(v, power)/total
             if dx*dx+dy*dy > (.65*radius)**2:
                 continue
             xy[i] = x+dx, y+dy
@@ -58,8 +66,21 @@ def concentration(raw, background, xy, *, track_white=None):
     return float(np.median(scores))
 
 
-def scan_focus(config, job, root, capture, emit):
-    """Calibration scans once. A standalone test owns the hardware until it passes or is stopped."""
+def focus_changed(raw, background, centers, white, reference):
+    """Compare a fresh frame to the fixed lock, so slow motion accumulates."""
+    if raw.shape != background.shape or raw.dtype != background.dtype:
+        raise ValueError('相机格式已变化，请重新开始聚焦测试。')
+    xy = centers.copy()
+    try:
+        score = concentration(raw, background, xy, track_white=white)
+    except ValueError:
+        return True
+    shift = np.median(np.linalg.norm(xy-centers, axis=1))
+    return abs(score-reference) > .06*reference or shift >= 2.
+
+
+def scan_focus(config, job, root, capture, emit, *, rpc=None):
+    """Calibration returns a distance once. The standalone test holds until cancelled."""
     testing = job.get('focus_only', False)
     key = config.mode
     field = key+'_distance_mm'
@@ -68,8 +89,6 @@ def scan_focus(config, job, root, capture, emit):
     root.mkdir(parents=True, exist_ok=True)
     direct = replace(config, array_mode='direct')
 
-    # The phase depends only on the fixed test settings and trial distance.
-    # Never reuse a CCD measurement across rounds.
     @lru_cache(maxsize=24 if testing else 1)
     def phase(distance):
         image = generate_array(replace(direct, **{field:distance}))
@@ -77,7 +96,6 @@ def scan_focus(config, job, root, capture, emit):
         return np.pad(image, [(n//2, n-n//2) for n in pad]) if pad.any() else image
 
     track = FocusTrack() if testing else None
-    streak = 0
     for cycle in count(1):
         try:
             report = scan_round(config, job, root, capture, emit, phase, track)
@@ -89,15 +107,14 @@ def scan_focus(config, job, root, capture, emit):
         if testing:
             report['cycle'] = cycle
             if selected is None:
-                # On loss, expand from the last lock once, then retry from the target.
-                track = FocusTrack(distance=track.distance if report.get('tracking') else 0.)
+                # Retry a lost lock nearby. After an empty sweep, interleave the
+                # next coarse grid so a narrow focus between probes is not skipped.
+                retry = track.distance if report.get('tracking') else 0.
+                if not track.distance and report.get('samples') and not any('score' in r for r in report['samples']):
+                    retry = min(config.focus_bounds()[1], start+config.focus_coarse_step_mm/2)
+                track = FocusTrack(distance=retry)
                 report.update(passed=False, error_mm=None, tolerance_mm=config.focus_tolerance_mm)
                 report.setdefault('warning', '未识别到点阵，请调整光路或曝光')
-            streak = streak+1 if report['passed'] else 0
-            report['passed'] = streak >= 2
-            if streak == 1:
-                report['warning'] = '已进入误差范围，正在复核'
-        # Reuse the same capture slots and keep the last complete report on cancellation.
         temp = path.with_suffix('.tmp')
         temp.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
         temp.replace(path)
@@ -108,13 +125,20 @@ def scan_focus(config, job, root, capture, emit):
             if abs(selected-start) >= start*.0999:
                 emit('log', message='最佳样本在扫描边界，建议核对初始距离。')
             return replace(config, **{field:selected})
-        if report['passed']:
-            emit('result', path=str(path), message=f"{key.upper()} 第 {cycle} 轮达标，聚焦 {selected:g} mm，误差 {report['error_mm']:+g} mm。")
-            return report
+        if selected is None:
+            emit('focus_repeat', cycle=cycle, selected_mm=None, warning=report['warning'], tracking=False)
+            if not report.get('tracking'):
+                sleep(1)
+            continue
+
+        # The GUI samples the unchanged SLM in memory. No phase uploads or frame
+        # files while stationary. Its reply resumes the search only after motion.
+        reply = rpc(dict(request_type='focus_hold', centers=track.xy.tolist(),
+                         white=config.camera_white, report=report))
+        if reply.get('error'):
+            raise ValueError(reply['error'])
         emit('focus_repeat', cycle=cycle, selected_mm=selected, error_mm=report['error_mm'],
-             warning=report['warning'], tracking=track.xy is not None)
-        if selected is None and not report.get('tracking'):
-            sleep(1)
+             warning='光斑变化，正在重新聚焦', tracking=True)
 
 
 def scan_round(config, job, root, capture, emit, phase, track=None):
@@ -129,24 +153,17 @@ def scan_round(config, job, root, capture, emit, phase, track=None):
     else:
         def preflight(image, name, value):
             return capture(image, 'exposure_focus_'+name, value)
-        exposure = lock_array_exposure(config, job, root, preflight, [phase(start)], emit)
-    if not tracking or track.age >= 10:
+        probe = track.distance if track and track.distance else start
+        exposure = lock_array_exposure(config, job, root, preflight, [phase(probe)], emit)
         background, actual = capture(np.zeros_like(phase(start)), 'focus_background', exposure)
         verify_locked_exposure(exposure, actual)
-        if track is not None:
-            track.age = 0
     records = []
     seen = set()
     winner = best_xy = None
-    runner_up = 0.
-
-    def bracketed(interval):
-        peak = winner['distance_mm']
-        return all(any('score' in r and 0 < side*(r['distance_mm']-peak) <= interval+.001
-                       for r in records) for side in (-1, 1))
+    scores = {}
 
     def sample(distance):
-        nonlocal winner, best_xy, runner_up
+        nonlocal winner, best_xy
         distance = round(max(low, min(high, distance)), 3)
         if not .1 <= distance <= 10000 or distance in seen:
             return
@@ -168,98 +185,115 @@ def scan_round(config, job, root, capture, emit, phase, track=None):
         raw, value = capture(image, row['capture'], exposure)
         verify_locked_exposure(actual, value)
         try:
-            if tracking:
+            if tracking or (track is not None and best_xy is not None):
                 if raw.shape != background.shape or raw.dtype != background.dtype:
                     raise ValueError('相机格式已变化')
-                xy = track.xy.copy()
-                score = concentration(raw, background, xy, track_white=config.camera_white)
+                xy = (best_xy if best_xy is not None else track.xy).copy()
             else:
                 camera = candidates(raw, background, None, config)
                 if config.array_count == 81:
                     xy = regular_grid(camera).reshape(-1, 2)
                 else:
                     _, _, _, xy, _ = match_layout(config, camera)
-                score = concentration(raw, background, xy)
+                xy = xy.astype(float, copy=False)
+            score = concentration(raw, background, xy, track_white=config.camera_white if track else None)
             row.update(matched=len(xy), score=score*len(xy)/config.array_count)
+            scores[distance] = row['score']
             if winner is None or row['score'] > winner['score']:
-                runner_up = winner['score'] if winner else 0.
                 winner, best_xy = row, xy
-            else:
-                runner_up = max(runner_up, row['score'])
             emit('log', message=f"{key.upper()} {distance:g} mm，匹配 {len(xy)} 点，集中度评分 {row['score']:.4f}。")
         except ValueError as exc:
             row['error'] = str(exc)
             emit('log', message=f'{key.upper()} {distance:g} mm，跳过：{exc}')
 
-    tolerance = config.focus_tolerance_mm
-    step = start*.025
-    if tracking:
-        step = track.step/2 if track.step > tolerance/2 else track.step
-        for direction in (0, -1, 1):
-            sample(track.distance + direction*step)
-            if 'error' in records[-1]:
-                break
-        # If the peak moved one step, bracket it with just one extra frame.
-        if len(records) == 3 and 'error' not in records[-1] and winner['distance_mm'] != track.distance:
-            sample(2*winner['distance_mm'] - track.distance)
-    else:
-        if track is None:
-            # Geometry and alignment retain the original five fixed probes.
-            for offset in (0, -5, 5, -10, 10):
-                sample(start*(1+offset/100))
-        else:
-            center = track.distance or start
-            coarse = config.focus_coarse_step_mm
-            sample(center)
-            for n in count(1):
-                sample(center-n*coarse)
-                sample(center+n*coarse)
-                if low in seen and high in seen:
-                    break
-                # Only stop early for a distinct peak bracketed by valid neighbors.
-                if winner and winner['score'] > 1.02*runner_up and bracketed(coarse):
-                    break
-            step = min(coarse, start-low, high-start)/2
+    if track is None:
+        # Single-SLM geometry and full-path alignment use their original five probes.
+        for offset in (0, -5, 5, -10, 10):
+            sample(start*(1+offset/100))
         if winner:
             middle = winner['distance_mm']
-            if track is not None and middle in (low, high):
-                # A clipped last interval can be shorter than the nominal step.
-                step = min(abs(z-middle) for z in seen if z != middle)/2
-            for delta in (-step, step):
+            for delta in (-start*.025, start*.025):
                 sample(middle+delta)
-    if track is not None and winner:
-        tied = [r['distance_mm'] for r in records if r.get('score') == winner['score']]
-        if len(tied) == 2 and abs(tied[0]-tied[1]) <= step+.001:
-            # An exactly halfway peak otherwise gives the same tie on every rescan.
-            sample(sum(tied)/2)
-            step /= 2
-    selected = winner['distance_mm'] if winner else None
-    report = dict(layer=key, initial_mm=start, selected_mm=selected, exposure_us=actual, samples=records)
-    if track is None:
-        return report
-    report.update(tracking=tracking, step_mm=step, bounds_mm=[low, high],
-                  coarse_step_mm=config.focus_coarse_step_mm)
+        return dict(layer=key, initial_mm=start, selected_mm=winner and winner['distance_mm'],
+                    exposure_us=actual, samples=records)
+
+    coarse = config.focus_coarse_step_mm
+    fine = min(coarse, config.focus_fine_step_mm)
+    center = track.distance or start
+    sample(center)
+    if not tracking:
+        # As soon as the array is visible, stay near it. On a flat, defocused
+        # plateau continue outwards until there is a direction to follow.
+        for n in count(1):
+            if winner and center not in scores:
+                break
+            sample(center-n*coarse)
+            if winner and center not in scores:
+                break
+            sample(center+n*coarse)
+            if low in seen and high in seen:
+                break
+            if winner and (len(scores)<len(records) or min(scores.values()) < .995*winner['score']):
+                break
+
+    step = min(coarse, max(2*fine, coarse/4)) if tracking else coarse
+    expanding = tracking
+    while winner:
+        middle = winner['distance_mm']
+        sample(middle-step)
+        sample(middle+step)
+        if winner['distance_mm'] != middle:
+            if expanding:
+                step = min(coarse, step*2)
+            continue
+        if step <= fine:
+            break
+        expanding = False
+        step = fine if step <= 2.5*fine else step/2
+
     if winner:
-        error = round(selected-start, 3)
-        warning = ''
-        if tracking and any('error' in r for r in records):
-            warning = '局部点阵丢失'
-        elif selected in (low, high):
-            warning = '最佳点在扫描边界，请核对目标距离'
-        elif winner['score'] == runner_up:
-            warning = '未找到唯一的清晰度峰值'
-        elif not bracketed(step):
-            warning = '峰值两侧有效样本不足'
-        if warning:
-            track.xy = None
-            if tracking:
-                report.update(selected_mm=None, warning=warning+'，重新全范围搜索')
-                return report
-        else:
-            track.xy = best_xy.astype(float, copy=False)
-            track.distance, track.step = selected, step
-            track.background, track.exposure = background, actual
-            track.age += 1
-        report.update(error_mm=error, tolerance_mm=tolerance, warning=warning,
-                      passed=not warning and step <= tolerance/2 and abs(error) < tolerance)
+        # Fit effective area, not intensity. Only an actually tested phase can win.
+        z = winner['distance_mm']
+        left, right = scores.get(round(z-step,3)), scores.get(round(z+step,3))
+        if left and right:
+            a, b, c = 1/left, 1/winner['score'], 1/right
+            if a+c > 2*b:
+                sample(z+.5*step*(a-c)/(a+c-2*b))
+
+    selected = winner and winner['distance_mm']
+    report = dict(layer=key, initial_mm=start, selected_mm=selected, exposure_us=actual, samples=records,
+                  tracking=tracking, step_mm=step, bounds_mm=[low, high], coarse_step_mm=coarse)
+    if not winner:
+        return report
+    flat = len(scores)>1 and min(scores.values()) >= .995*winner['score']
+    if tracking and flat:
+        # A large axial move can leave all local probes on the same blur plateau.
+        report.update(selected_mm=None, warning='局部清晰度无明显变化，扩大搜索范围')
+        return report
+    # The last trial is usually off focus. Always redisplay and measure the
+    # chosen phase before claiming a lock, even outside the target tolerance.
+    emit('focus_sample', distance_mm=selected, best_mm=selected)
+    raw, value = capture(phase(selected), 'focus_hold', exposure)
+    verify_locked_exposure(actual, value)
+    try:
+        reference = concentration(raw, background, best_xy, track_white=config.camera_white)
+    except ValueError:
+        report.update(selected_mm=None, warning='最佳点复核丢失，重新定位')
+        return report
+    warning = ''
+    if selected in (low, high):
+        warning = '最佳点在扫描边界，请核对扫描范围'
+    elif not all(any(0 < sign*(z-selected) <= step+.001 for z in scores) for sign in (-1,1)):
+        warning = '峰值两侧有效样本不足，暂留最佳光斑'
+    elif flat or any(score == winner['score'] and abs(z-selected)>step+.001 for z,score in scores.items()):
+        warning = '清晰度变化过小，距离待确认'
+    peak = winner['score']*config.array_count/winner['matched']
+    if abs(reference-peak) > .1*peak:
+        report.update(selected_mm=None, warning='复核时光斑已变化，正在重新定位')
+        return report
+    track.xy, track.distance = best_xy, selected
+    track.background, track.exposure = background, actual
+    error = round(selected-start, 3)
+    report.update(error_mm=error, tolerance_mm=config.focus_tolerance_mm, warning=warning,
+                  reference_score=reference, passed=not warning and abs(error)<config.focus_tolerance_mm)
     return report

@@ -42,6 +42,7 @@ class ConfigurationSection(QtWidgets.QFrame):
 
 def setup_configuration_sections(window):
     grid = window.deviceConfigurationGrid
+    sections = []
     for prefix in ('dmd', 'slm1', 'slm2', 'ccd', 'f4321', 'toupcam', 'dmdConversion'):
         if prefix == 'dmdConversion':
             form = window.dmdConversionGroupBox
@@ -54,4 +55,6 @@ def setup_configuration_sections(window):
         grid.removeWidget(form)
         section = ConfigurationSection(form, enabled_box)
         grid.addWidget(section, *position, QtCore.Qt.AlignTop)
+        sections.append((position, section))
     window.configurationContentLayout.addStretch(1)
+    return sorted(sections)

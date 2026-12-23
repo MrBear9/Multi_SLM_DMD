@@ -75,23 +75,33 @@ class FocusReadout(QtWidgets.QFrame):
         self.reading.setStyleSheet(f'color:{color}; font:bold {size}px; background:transparent;')
         self.reading.setText(text)
 
-    def begin(self, config):
+    def open_test(self, exit_text):
         w = self.main
-        self.key = config.mode
         self.report = None
         self.cycle = 1
-        self.distance = getattr(config, self.key+'_distance_mm')
-        self.heading = f'{self.key.upper()}  ·  目标 {self.distance:g} mm    |误差| < {config.focus_tolerance_mm:g} mm'
-        low, high = config.focus_bounds()
-        self.stage = '搜索'
-        self.target.setText(f'{self.heading}    第 1 轮 · {low:g}～{high:g} mm · 粗扫 {config.focus_coarse_step_mm:g} mm')
-        self.display('正在准备点阵与曝光…')
         self.retry.hide()
-        self.exit.setText('停止扫描')
+        self.exit.setText(exit_text)
         self.exit.setEnabled(True)
         w.ccdDetailFreezeButton.setChecked(False)
         w.mainTabWidget.setCurrentWidget(w.ccdDetailPage)
         self.show()
+
+    def begin_imaging(self, config, nominal):
+        self.open_test('退出辅助成像')
+        self.target.setText(f'DMD 辅助成像 · SLM2 理论焦距 {nominal:.3f} mm    '
+                            f'片间距 {config.inter_slm_mm:g} mm · 像距 {config.slm2_distance_mm:g} mm')
+        self.display('正在准备 DMD 9×9 和 SLM2 透镜…')
+
+    def begin(self, config):
+        self.open_test('停止追焦')
+        self.key = config.mode
+        self.distance = getattr(config, self.key+'_distance_mm')
+        self.heading = f'{self.key.upper()}  ·  目标 {self.distance:g} mm    |误差| < {config.focus_tolerance_mm:g} mm'
+        low, high = config.focus_bounds()
+        self.stage = '搜索'
+        fine = min(config.focus_fine_step_mm, config.focus_coarse_step_mm)
+        self.target.setText(f'{self.heading}    {low:g}～{high:g} mm · 粗扫 {config.focus_coarse_step_mm:g} / 精扫 {fine:g} mm')
+        self.display('正在准备点阵与曝光…')
 
     def sample(self, distance, best):
         text = f'试扫 {distance:g} mm'
@@ -102,6 +112,12 @@ class FocusReadout(QtWidgets.QFrame):
         if best is not None:
             text += f'    暂优 {best:g} mm    误差 {round(best-self.distance, 3):+g} mm'
         self.display(text)
+
+    def hold(self, report):
+        self.report = report
+        self.cycle = report['cycle']
+        self.target.setText(f'{self.heading}    第 {self.cycle} 轮 · 保持焦点 · 持续监测')
+        self.show_result(report, '达标' if report['passed'] else '待核对' if report['warning'] else '未达标')
 
     def repeat(self, report):
         self.cycle = report['cycle'] + 1

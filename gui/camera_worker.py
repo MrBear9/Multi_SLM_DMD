@@ -327,12 +327,6 @@ class CameraWorker(QtCore.QThread):
                             pending.append(args[0])
                         elif action == 'cancel_captures':
                             pending.clear()
-                        elif action == 'cancel_dmd_captures':
-                            pending[:] = [request for request in pending if not (
-                                request.metadata.get('automatic')
-                                and request.metadata.get('capture_source', 'dmd') == 'dmd')]
-                        elif action == 'cancel_auto_captures':
-                            pending[:] = [request for request in pending if not request.metadata.get('automatic')]
                         elif action == 'transform':
                             transform = args[0]
                             if not isinstance(transform, ImageTransform):
@@ -458,7 +452,7 @@ class CameraWorker(QtCore.QThread):
                         continue
                     if read_started >= request.after:
                         # A frame already exposing when the pattern settled can
-                        # still arrive on the next SDK read. Skip it for SLM runs.
+                        # still arrive on the next SDK read. Skip it for synchronized captures.
                         if request.discard_frames > 0 and last_frame_at <= request.deadline:
                             request.discard_frames -= 1
                             continue

@@ -12,12 +12,10 @@ import numpy as np
 from PIL import Image
 from PyQt5 import QtCore, QtGui, QtWidgets, uic
 
-from ..devices.zkwx_slm import controller as image_files
 from ..devices.zkwx_slm import sdk as zkwx
 from ..devices.zkwx_slm.controller import select_monitor
 from ..devices.magicholo_slm.controller import select_display
 from ..devices.magicholo_slm import sdk as magic
-from ..devices.magicholo_slm import controller as magic_images
 from ..devices.dvp2_camera import sdk as dvp
 from ..devices.dvp2_camera.controller import camera_identity
 from ..utils.paths import TOOLS_ROOT
@@ -35,6 +33,7 @@ from .ccd_detail_view import orientation_matrix
 from .array_preview import draw_dots
 from .toupcam_controls import ToupControls
 from .live_inputs import LiveInputs
+from .image_sequence import FrameError, frame_origin, indexed_paths
 from .capture_export import CaptureExport
 from .holography_controller import HolographyController
 from ..utils.camera_settings import selected_camera, camera_value
@@ -49,7 +48,7 @@ class MainWindow(QtWidgets.QMainWindow):
                  camera_factory=CameraWorker):
         super().__init__()
         uic.loadUi(str(TOOLS_ROOT / 'ui' / 'MainWindow.ui'), self)
-        setup_configuration_sections(self)
+        self.device_sections = setup_configuration_sections(self)
         self._configuration_editors = editors(self)
         self.ccd_default_ranges = [(w.minimum(), w.maximum()) for w in
                                   (self.ccdExposureSpinBox, self.ccdGainSpinBox)]
@@ -62,7 +61,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.pending_devices = {}
         self.task_success = self.task_failure = None
         self.paths = {key: [] for key in DISPLAY_KEYS}
+        self._paired_sequences = None
         self.indices = dict.fromkeys(DISPLAY_KEYS, 0)
+        self.retry_indices = {}
+        self.linked_displays = ()
         self.images = {}
         self.source_images = {}
         self.camera = None
@@ -72,7 +74,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.preview_fps_started_at = None
         self.preview_fps_frames = 0
         self.settings = None
-        self.slm_capture_request = None
+        self.sync_capture_request = None
+        self.capture_inputs = set()
         self.camera_parameters = {}
         self.camera_preview_packet = None
         self.remembered_cameras = {}
@@ -91,7 +94,9 @@ class MainWindow(QtWidgets.QMainWindow):
             getattr(self, key + 'PauseButton').clicked.connect(partial(self.guard, partial(self.pause, key)))
             getattr(self, key + 'NextButton').clicked.connect(partial(self.guard, partial(self.step, key, 1)))
             getattr(self, key + 'PreviousButton').clicked.connect(partial(self.guard, partial(self.step, key, -1)))
-            getattr(self, key + 'FrameSpinBox').valueChanged.connect(partial(self.select_frame, key))
+            spin = getattr(self, key + 'FrameSpinBox')
+            spin.setKeyboardTracking(False)
+            spin.valueChanged.connect(partial(self.select_frame, key))
             getattr(self, key + 'InputPathEdit').editingFinished.connect(partial(self.reload_safely, key))
         self.f4321InputPathEdit.editingFinished.connect(partial(self.reload_safely, 'dmd'))
         for backend in DMD_BACKENDS:
@@ -178,7 +183,8 @@ class MainWindow(QtWidgets.QMainWindow):
         try:
             return action()
         except Exception as exc:
-            self.stop_device_activity()
+            if not isinstance(exc, FrameError):
+                self.stop_device_activity()
             self.statusBar().showMessage(str(exc))
             QtWidgets.QMessageBox.warning(self, '操作未完成', str(exc))
             return None
@@ -337,6 +343,10 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         try:
             self.load_sequence(key)
+        except InterruptedError as exc:
+            field = self.inputs.field(key)
+            getattr(self, field).setText(self.inputs.loaded_sources.get(field, ''))
+            self.statusBar().showMessage(str(exc))
         except Exception as exc:
             self.paths[key] = []
             self.images.pop(key, None)
@@ -348,24 +358,13 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def load_sequence(self, key):
         self.pause(key)
-        field = self.dmd_input_field() if key == 'dmd' else key + 'InputPathEdit'
-        path = input_path(getattr(self, field).text())
-        paths = image_files.collect_images(path, None, None)
-        for p in paths:
-            with Image.open(p) as image:
-                image.verify()
-                if key == 'slm1' and image.mode != 'L':
-                    raise ValueError('SLM1 仅支持 8 bit 单通道相位图。')
-                if key == 'slm2' and image.mode not in {'1', 'L', 'I', 'I;16'}:
-                    raise ValueError('SLM2 需要单通道相位图。')
-        self.paths[key] = paths
-        self.indices[key] = 0
-        spin = getattr(self, key + 'FrameSpinBox')
-        with QtCore.QSignalBlocker(spin):
-            spin.setRange(1, len(paths))
-            spin.setValue(1)
-        getattr(self, key + 'TotalFramesLabel').setText(f'/ {len(paths)}')
-        self.render_frame(key, 0)
+        field = self.inputs.field(key)
+        text = getattr(self, field).text()
+        values = read_values(self)
+        paths = indexed_paths(self, key, input_path(text))
+        prepared = self.inputs.prepare_index(key, 0, values, paths)
+        self.inputs.loaded_sources[field] = text
+        self.inputs.install_sequence(key, paths, 0, prepared)
 
     def validate(self):
         values = read_values(self)
@@ -376,8 +375,6 @@ class MainWindow(QtWidgets.QMainWindow):
         if values['synchronizeDmdCcdCheckBox']:
             if 'dmd' not in enabled or 'ccd' not in enabled:
                 raise ValueError('DMD 同步采集需要同时启用 DMD 和 CCD。')
-            if values['dmdSettleSpinBox'] >= values['dmdIntervalSpinBox']:
-                raise ValueError('DMD 采集前稳定时间必须小于播放间隔。')
         source = self.slm_capture_source()
         if source:
             if values['synchronizeDmdCcdCheckBox']:
@@ -415,8 +412,19 @@ class MainWindow(QtWidgets.QMainWindow):
         self.statusBar().showMessage(message)
         QtWidgets.QMessageBox.information(self, '参数检查', message)
 
+    def pairs_match(self, paths=None):
+        # Imports replace whole lists. Avoid rescanning all filenames on each
+        # camera update and on every playback step.
+        paths = self.paths if paths is None else paths
+        left, right = paths['slm1'], paths['slm2']
+        pair = self._paired_sequences
+        if pair is None or pair[0] is not left or pair[1] is not right:
+            match = len(left) == len(right) and all(a.stem == b.stem for a, b in zip(left, right))
+            self._paired_sequences = (left, right, match)
+        return self._paired_sequences[2]
+
     def validate_pairs(self):
-        if [p.stem for p in self.paths['slm1']] != [p.stem for p in self.paths['slm2']]:
+        if not self.pairs_match():
             raise ValueError('同步播放要求 SLM1 与 SLM2 的文件主干名称及顺序一致。')
 
     def enumerate_devices(self):
@@ -592,7 +600,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.camera.failed.connect(self.on_camera_error)
                 self.camera.warning.connect(self.on_camera_warning)
                 self.camera.captured.connect(self.on_capture)
-                self.camera.captureFinished.connect(self.on_slm_capture_finished)
+                self.camera.captureFinished.connect(self.on_sync_capture_finished)
                 self.camera.recordingChanged.connect(self.on_recording)
                 self.camera.finished.connect(self.on_camera_finished)
                 self.ccdStateLabel.setText('● 连接中')
@@ -719,10 +727,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.update_actions()
 
     def on_camera_finished(self):
-        self.cancel_slm_capture()
-        for key in ('slm1', 'slm2'):
-            if self.slm_capture_source() == key:
-                self.pause(key)
+        source = self.capture_source()
+        if source:
+            self.pause(source)
         worker, self.camera = self.camera, None
         if worker is not None:
             worker.deleteLater()
@@ -745,13 +752,18 @@ class MainWindow(QtWidgets.QMainWindow):
             self.close()
 
     def group_for(self, key):
-        if key in ('slm1', 'slm2') and self.synchronizeSlmsCheckBox.isChecked() and self.slm1EnabledCheckBox.isChecked() and self.slm2EnabledCheckBox.isChecked():
+        if key in self.linked_displays:
+            return self.linked_displays
+        group = self.inputs.group(key)
+        if len(group) == 2:
             self.validate_pairs()
-            return ('slm1', 'slm2')
-        return (key,)
+        return group
 
     def render_frame(self, key, index):
         self.publish_frame(key, self.prepare_frame(key, index))
+
+    def frame_display(self, key):
+        return self.devices[key].display if key in self.devices else zkwx.Monitor(0, 0, 0, 1920, 1080, False)
 
     def prepare_frame(self, key, index, values=None, path=None):
         """Prepare and validate without changing the preview or hardware."""
@@ -763,21 +775,11 @@ class MainWindow(QtWidgets.QMainWindow):
         with opened as original:
             with transform.apply_pil(original, fill=background) as transformed:
                 source = pil_image_qimage(transformed)
-        display = self.devices[key].display if key in self.devices else zkwx.Monitor(0, 0, 0, 1920, 1080, False)
+        display = self.frame_display(key)
         unknown_panel = key == 'dmd' and values.get('f4321EnabledCheckBox') and key not in self.devices
         if unknown_panel:
             display = zkwx.Monitor(0, 0, 0, max(1920, source.width()), max(1080, source.height()), False)
-        offset_x = values.get(key + 'OffsetXSpinBox', 0)
-        offset_y = values.get(key + 'OffsetYSpinBox', 0)
-        source_size = (source.width(), source.height())
-        if key == 'slm1':
-            origin = magic_images.canvas_origin(source_size, display, offset_x, offset_y)
-        elif key == 'slm2':
-            origin = image_files.canvas_origin(source_size, display, offset_x, offset_y)
-        else:
-            if source.width() > display.width or source.height() > display.height:
-                raise ValueError('DMD 输入超过面板尺寸，不能原尺寸显示。')
-            origin = ((display.width - source.width()) // 2 + offset_x, (display.height - source.height()) // 2 + offset_y)
+        origin = frame_origin(key, (source.width(), source.height()), display, values)
         canvas = QtGui.QImage(display.width, display.height, QtGui.QImage.Format_ARGB32)
         canvas.fill(QtGui.QColor(background, background, background))
         painter = QtGui.QPainter(canvas)
@@ -799,76 +801,109 @@ class MainWindow(QtWidgets.QMainWindow):
         getattr(self, key + 'ActiveAreaLabel').setToolTip(f'有效区左上角：({origin[0]}, {origin[1]}) 面板像素')
 
     def show_frame(self, key, index, capture=False):
-        if key == 'dmd' and capture and self.synchronizeDmdCcdCheckBox.isChecked():
-            self.require_capture_sync_ready()
         values = read_values(self)
         group = self.group_for(key)
-        source = self.slm_capture_source()
-        slm_capture = capture and source in group
-        if slm_capture:
-            self.require_slm_capture_ready()
-            if self.slm_capture_request is not None:
-                raise ValueError('请等待当前 SLM 图案采集保存完成。')
-        prepared = {}
-        for target in group:
-            if not self.paths[target]:
-                raise ValueError(f'{target.upper()} 未载入图像。')
-            prepared[target] = self.prepare_frame(target, index, values)
-        for target in group:
-            path = self.paths[target][index]
+        source = self.capture_source() if capture else None
+        if source in group:
+            self.require_capture_sync_ready()
+            if self.sync_capture_request is not None:
+                raise ValueError('请等待当前图案采集保存完成。')
+        if any(not self.paths[target] for target in group):
+            raise ValueError(f'{key.upper()} 未载入图像。')
+        # Prepare all changing patterns before sending any of them. A single
+        # input stays fixed even when the other devices have many frames.
+        indices = {k: (0 if len(self.paths[k]) == 1 else index) for k in group}
+        try:
+            prepared = {k: self.inputs.prepare_index(k, i, values)[0] for k, i in indices.items()
+                        if not (index and len(self.paths[k]) == 1 and k not in self.inputs.tests)}
+        except FrameError as exc:
+            self.pause(key)
+            if capture:
+                # Resume at the unreadable frame, never recapture the last saved one.
+                self.retry_indices[group[0]] = index
+            spin = getattr(self, key + 'FrameSpinBox')
+            with QtCore.QSignalBlocker(spin):
+                spin.setValue(self.indices[key] + 1)
+            raise FrameError(f'{exc}\n已暂停并保留当前画面。可修复文件后重试，或输入其他帧号跳转。') from exc
+        # Send the DMD last. No capture is queued until all outputs succeed.
+        for target in sorted(prepared, key=lambda k: k == 'dmd'):
             if target in self.devices:
-                self.devices[target].show(path, values)
-            self.indices[target] = index
-            with QtCore.QSignalBlocker(getattr(self, target + 'FrameSpinBox')):
-                getattr(self, target + 'FrameSpinBox').setValue(index + 1)
-            self.publish_frame(target, prepared[target])
+                self.devices[target].show(self.paths[target][indices[target]], values)
+        for target, frame in prepared.items():
+            self.indices[target] = indices[target]
+            self.retry_indices.pop(target, None)
+            spin = getattr(self, target + 'FrameSpinBox')
+            with QtCore.QSignalBlocker(spin):
+                spin.setValue(indices[target] + 1)
+            self.publish_frame(target, frame)
             self.inputs.tests.pop(target, None)
             if target not in self.devices and self.inputs.remembered_frames:
                 self.inputs.remember_frame(target)
-        if key == 'dmd' and capture and self.synchronizeDmdCcdCheckBox.isChecked():
-            self.queue_capture(self.paths[key][index].stem + '.png', automatic=True)
-        elif slm_capture:
-            self.queue_capture(self.paths[source][index].stem + '.png', automatic=True, source=source)
+        if source in group:
+            self.queue_capture(self.paths[source][indices[source]].stem + '.png', automatic=True, source=source)
 
     def interval(self, key):
         return getattr(self, key + 'IntervalSpinBox').value()
 
-    def play(self, key):
+    def play(self, key, *, linked=()):
         if self.device_task is not None:
             raise ValueError('设备正在连接或上传。')
-        group = self.group_for(key)
+        if self.linked_displays:
+            return
+        group = linked or self.group_for(key)
+        source = self.capture_source()
+        if not linked and source in group:
+            # Include modulators already playing when the capture source starts.
+            active = set(group)
+            for other, timer in self.timers.items():
+                if timer.isActive():
+                    active.update(self.group_for(other))
+            if 'dmd' in active and len(active) > 1:
+                return self.play_linked(tuple(k for k in DISPLAY_KEYS if k in active))
         master = group[0]
         if self.connected and any(target not in self.devices for target in group):
             raise ValueError('目标显示设备未连接。')
         if not self.paths[master]:
             raise ValueError('请先载入图像。')
-        if master == 'dmd' and self.network_dmd() is not None:
+        if 'dmd' in group and self.network_dmd() is not None:
             period_us = self.f4321ExposureSpinBox.value() + self.f4321DarkTimeSpinBox.value()
             if self.interval('dmd') * 1000000 < period_us:
                 raise ValueError('F4321 切图间隔不能小于一张图像的曝光与暗场时间之和。')
-        if master == 'dmd' and self.synchronizeDmdCcdCheckBox.isChecked():
-            self.require_capture_sync_ready()
-        if self.slm_capture_source() in group:
-            self.require_slm_capture_ready()
-            names = [p.stem.casefold() for p in self.paths[self.slm_capture_source()]]
+        if source in group:
+            names = [p.stem.casefold() for p in self.paths[source]]
             if len(names) != len(set(names)):
-                raise ValueError('SLM 序列存在相同主文件名，无法一一对应保存；请先修改输入文件名。')
-        self.pause(master)
+                raise ValueError(f'{source.upper()} 序列存在相同主文件名，无法一一对应保存。')
+            # Display input changes pause playback. Resolve paths once per run.
+            self.capture_inputs = {p.resolve() for paths in self.paths.values() for p in paths}
+        if linked:
+            for target in group:
+                self.pause(target)
+            self.linked_displays = linked
+        else:
+            self.pause(master)
         index = self.indices[master]
         if index == len(self.paths[master]) - 1:
             index = 0
-        self.show_frame(master, index, capture=True)
-        self.timers[master].start(max(1, round(self.interval(master) * 1000)))
-        self.statusBar().showMessage(('设备播放：' if self.connected else '本地预览：') + ', '.join(group))
+        try:
+            self.show_frame(master, self.retry_indices.get(master, index), capture=True)
+        except Exception:
+            self.pause(master)
+            raise
+        interval = self.interval('dmd' if linked else master)
+        self.timers[master].start(max(1, round(interval * 1000)))
+        label = '联合播放（DMD 间隔）' if linked else ('设备播放' if self.connected else '本地预览')
+        self.statusBar().showMessage(label + ' · ' + ' + '.join(k.upper() for k in group))
         self.update_actions()
 
     def advance(self, key):
-        if (self.slm_capture_request is not None
-                and self.slm_capture_request.metadata['capture_master'] == key):
-            return  # Hold the physical pattern until the matching PNG is saved.
+        if key in self.linked_displays and key != self.linked_displays[0]:
+            return
+        request = self.sync_capture_request
+        if request is not None and request.metadata['capture_master'] == key:
+            return  # Hold every participating display until the PNG is saved.
         index = self.indices[key] + 1
         if index >= len(self.paths[key]):
-            if key == 'dmd' and self.dmdLoopCheckBox.isChecked():
+            if (key == 'dmd' or key in self.linked_displays) and self.dmdLoopCheckBox.isChecked():
                 index = 0
             else:
                 self.pause(key)
@@ -878,15 +913,15 @@ class MainWindow(QtWidgets.QMainWindow):
         self.show_frame(key, index, capture=True)
 
     def pause(self, key, *_):
-        targets = ('slm1', 'slm2') if key in ('slm1', 'slm2') and self.synchronizeSlmsCheckBox.isChecked() else (key,)
+        if key in self.linked_displays:
+            targets, self.linked_displays = self.linked_displays, ()
+        else:
+            targets = self.inputs.group(key)
         for target in targets:
-            if target in self.timers:
-                self.timers[target].stop()
-        if (self.slm_capture_request is not None
-                and self.slm_capture_request.metadata['capture_source'] in targets):
-            self.cancel_slm_capture()
-        if key == 'dmd' and self.camera is not None:
-            self.camera.submit('cancel_dmd_captures')
+            self.timers[target].stop()
+        if (self.sync_capture_request is not None
+                and self.sync_capture_request.metadata['capture_source'] in targets):
+            self.cancel_sync_capture()
         # Hold the selected F4321 image by letting its bit planes keep cycling.
         # A board Stop would freeze/end the PWM needed for eight-bit grayscale.
         # stop_all/disconnect explicitly stop board playback instead.
@@ -909,19 +944,33 @@ class MainWindow(QtWidgets.QMainWindow):
     def start_all(self):
         if not self.connected:
             raise ValueError('请先连接设备。')
-        if self.synchronizeDmdCcdCheckBox.isChecked():
+        active = tuple(k for k in DISPLAY_KEYS if k in self.devices and self.paths[k])
+        source = self.capture_source()
+        if source:
             self.require_capture_sync_ready()
-        if self.slm_capture_source():
-            self.require_slm_capture_ready()
+            if source not in active:
+                raise ValueError(f'{source.upper()} 同步采集需要先加载图像。')
+        if 'dmd' in active and len(active) > 1:
+            return self.play_linked(active)
         started = set()
-        # Send phase patterns before the first DMD exposure/capture window.
-        for key in ('slm1', 'slm2', 'dmd'):
-            if key not in self.devices or not self.paths[key]:
-                continue
-            if key in started:
-                continue
-            self.play(key)
-            started.update(self.group_for(key))
+        for key in active:
+            if key not in started:
+                self.play(key)
+                started.update(self.group_for(key))
+
+    def play_linked(self, active):
+        source = self.capture_source()
+        if self.synchronizeSlmsCheckBox.isChecked() and len(active) == 3:
+            self.validate_pairs()
+        count = max(len(self.paths[k]) for k in active)
+        if any(len(self.paths[k]) not in (1, count) for k in active):
+            sizes = '，'.join(f'{k.upper()} {len(self.paths[k])} 张' for k in active)
+            raise ValueError(f'联合播放要求多张序列数量一致，单张可固定。当前为 {sizes}。')
+        if source and len(self.paths[source]) != count:
+            raise ValueError('采集命名来源只有一张图，请选择播放多张图的设备作为同步采集来源。')
+        # The timer owner must have the whole sequence. Prefer DMD on ties.
+        master = next(k for k in active if len(self.paths[k]) == count)
+        self.play(master, linked=(master,) + tuple(k for k in active if k != master))
 
     def stop_all(self, *_):
         if self.holography.active and not self.holography.hardware_active:
@@ -929,7 +978,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.stop_device_activity()
 
     def stop_device_activity(self):
-        self.cancel_slm_capture()
+        self.linked_displays = ()
+        self.cancel_sync_capture()
         if self.holography.hardware_active:
             self.holography.cancel()
         for timer in self.timers.values():
@@ -1013,8 +1063,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def transform_editable(self, key):
         if self.automation_active or self.disconnecting or self.device_task is not None:
             return False
-        synchronized_capture = self.synchronizeDmdCcdCheckBox.isChecked() and self.timers['dmd'].isActive()
-        if synchronized_capture or self.slm_capture_running():
+        if key in self.linked_displays or self.sync_capture_running():
             return False
         if key == 'ccd':
             return not (self.recording or self.recording_pending or
@@ -1040,17 +1089,16 @@ class MainWindow(QtWidgets.QMainWindow):
             elif key in self.inputs.tests:
                 self.inputs.restore_display(key, values)
             elif self.paths[key]:
-                # Check every frame before applying an orientation to a sequence.
-                display = self.devices[key].display if key in self.devices else zkwx.Monitor(0, 0, 0, 1920, 1080, False)
-                for path in self.paths[key]:
-                    with Image.open(path) as source:
-                        size = transform.output_size(source.size)
-                    if key in ('slm1', 'slm2'):
-                        driver = magic_images if key == 'slm1' else image_files
-                        driver.canvas_origin(size, display, values[key+'OffsetXSpinBox'], values[key+'OffsetYSpinBox'])
-                    elif not (self.f4321EnabledCheckBox.isChecked() and key not in self.devices) and (size[0] > display.width or size[1] > display.height):
-                        raise ValueError(f'{path.name} 旋转后为 {size[0]}×{size[1]}，超过面板 {display.width}×{display.height}。')
-                prepared = self.prepare_frame(key, self.indices[key], values)
+                # Only desktop DMD sequences can mix dimensions. F4321 checks
+                # the whole sequence when staging it for upload.
+                if key == 'dmd' and not self.f4321EnabledCheckBox.isChecked():
+                    display = self.frame_display(key)
+                    for path in self.paths[key]:
+                        with Image.open(path) as source:
+                            size = transform.output_size(source.size)
+                        if size[0] > display.width or size[1] > display.height:
+                            raise ValueError(f'{path.name} 旋转后为 {size[0]}×{size[1]}，超过面板 {display.width}×{display.height}。')
+                prepared, _ = self.inputs.prepare_index(key, self.indices[key], values)
                 if key == 'dmd' and self.network_dmd() is not None:
                     self.reupload_dmd()
                     return
@@ -1072,64 +1120,55 @@ class MainWindow(QtWidgets.QMainWindow):
                         control.setChecked(value)
             raise
 
+    def slm_capture_source(self):
+        return (None, 'slm1', 'slm2')[self.slmCaptureSourceComboBox.currentIndex()]
+
+    def capture_source(self):
+        return 'dmd' if self.synchronizeDmdCcdCheckBox.isChecked() else self.slm_capture_source()
+
     def require_capture_sync_ready(self):
-        if not self.device_enabled('dmd') or not self.device_enabled('ccd'):
-            raise ValueError('DMD 同步采集需要同时启用 DMD 和 CCD。')
-        if not self.connected or 'dmd' not in self.devices or not self.camera_ready or not self.received_frames:
-            raise ValueError('DMD 同步采集需要先连接 DMD 和 CCD，并等待相机第一帧。')
+        source = self.capture_source()
+        if not source or not self.device_enabled(source) or not self.device_enabled('ccd'):
+            raise ValueError('同步采集需要同时启用图案来源和 CCD。')
+        if (not self.connected or source not in self.devices or not self.camera_ready
+                or not self.received_frames or self.disconnecting or self.device_task is not None):
+            raise ValueError(f'{source.upper()} 同步采集需要先连接设备，并等待相机第一帧。')
         network = self.network_dmd()
-        if self.device_task is not None or (network is not None and not network.ready):
+        if source == 'dmd' and network is not None and not network.ready:
             raise ValueError('请等待 F4321 图像上传并确认就绪。')
-        if self.dmdSettleSpinBox.value() >= self.interval('dmd'):
-            raise ValueError('稳定时间必须小于 DMD 播放间隔。')
 
     def capture_sync_changed(self, checked):
         if checked:
             with QtCore.QSignalBlocker(self.slmCaptureSourceComboBox):
                 self.slmCaptureSourceComboBox.setCurrentIndex(0)
-            self.cancel_slm_capture()
-        if not checked and self.camera is not None:
-            self.camera.submit('cancel_auto_captures')
+        self.cancel_sync_capture()
         self.update_actions()
 
-    def slm_capture_source(self):
-        return (None, 'slm1', 'slm2')[self.slmCaptureSourceComboBox.currentIndex()]
-
-    def slm_capture_running(self):
-        source = self.slm_capture_source()
-        targets = ('slm1', 'slm2') if self.synchronizeSlmsCheckBox.isChecked() else (source,)
-        return self.slm_capture_request is not None or bool(source and any(
-            self.timers[key].isActive() for key in targets))
-
     def slm_capture_sync_changed(self, *_):
-        self.cancel_slm_capture()
+        self.cancel_sync_capture()
         if self.slm_capture_source():
             self.synchronizeDmdCcdCheckBox.setChecked(False)
         self.update_actions()
 
-    def cancel_slm_capture(self):
-        request, self.slm_capture_request = self.slm_capture_request, None
+    def sync_capture_running(self):
+        source = self.capture_source()
+        return self.sync_capture_request is not None or bool(source and any(
+            self.timers[k].isActive() for k in (self.linked_displays or self.inputs.group(source))))
+
+    def cancel_sync_capture(self):
+        request, self.sync_capture_request = self.sync_capture_request, None
         if request is not None:
             request.cancelled.set()
 
-    def require_slm_capture_ready(self):
-        source = self.slm_capture_source()
-        if not source or not self.device_enabled(source) or not self.device_enabled('ccd'):
-            raise ValueError('SLM 同步采集需要同时启用所选 SLM 和相机。')
-        if (not self.connected or source not in self.devices or not self.camera_ready
-                or not self.received_frames or self.disconnecting or self.device_task is not None):
-            raise ValueError('SLM 同步采集需要先连接所选 SLM 和相机，并等待相机第一帧。')
-        if self.synchronizeDmdCcdCheckBox.isChecked():
-            raise ValueError('DMD 和 SLM 同步采集只能选择一个来源。')
-
-    def on_slm_capture_finished(self, capture_id, success, message):
-        request = self.slm_capture_request
+    def on_sync_capture_finished(self, capture_id, success, message):
+        request = self.sync_capture_request
         if request is None or request.metadata['capture_id'] != capture_id:
             return  # Ignore manual captures and late results from cancelled runs.
-        self.slm_capture_request = None
+        self.sync_capture_request = None
         if not success:
             self.pause(request.metadata['capture_master'])
-            self.on_camera_warning('SLM 同步采集已停止：' + message)
+            device = 'DMD' if request.metadata['capture_source'] == 'dmd' else 'SLM'
+            self.on_camera_warning(f'{device} 同步采集已停止：{message}')
         self.update_actions()
 
     def apply_camera_parameters(self):
@@ -1161,45 +1200,32 @@ class MainWindow(QtWidgets.QMainWindow):
     def queue_capture(self, filename, automatic=False, source='dmd', *, destination=None, overwrite=None):
         if not self.camera_ready:
             raise ValueError('CCD 尚未就绪。')
-        slm_capture = automatic and source in ('slm1', 'slm2')
-        if slm_capture:
-            self.require_slm_capture_ready()
-        elif automatic:
-            if not self.synchronizeDmdCcdCheckBox.isChecked():
-                return
-            self.require_capture_sync_ready()
-        now = time.monotonic()
         settings = self.settings
-        after = now + self.dmdSettleSpinBox.value() if automatic else now
-        deadline = now + self.interval('dmd') if automatic else now + max(5, camera_value(settings, 'TimeoutSpinBox', 500) / 1000)
-        if slm_capture:
-            after = now + self.slmCaptureSettleSpinBox.value()
-            deadline = after + max(5, camera_value(settings, 'TimeoutSpinBox', 500) / 1000,
-                                   3 * self.ccdExposureSpinBox.value() / 1e6 + 1)
-        if not automatic and selected_camera(settings) == 'toupcam':
-            # Fresh capture may discard an in-flight exposure before the saved one.
-            deadline = max(deadline, now + 3*self.ccdExposureSpinBox.value()/1e6 + 1)
+        settle = self.slmCaptureSettleSpinBox.value() if automatic else 0
+        after = time.monotonic() + settle
+        deadline = after + max(5, camera_value(settings, 'TimeoutSpinBox', 500) / 1000,
+                               3 * self.ccdExposureSpinBox.value() / 1e6 + 1)
         metadata = {'experiment': settings['sessionNameEdit'], 'demo': self.demo, 'automatic': automatic,
                     'display_files': {k: str(self.inputs.current_path(k)) for k in self.devices},
                     'test_patterns': {k: name for k, (name, _) in self.inputs.tests.items() if k in self.devices},
                     'display_transforms': {k: self.transforms[k].as_dict() for k in self.devices},
                     'dmd_conversion': DmdImageOptions.from_settings(settings).as_dict(),
                     'dmd_backend': 'f4321' if settings.get('f4321EnabledCheckBox') else 'desktop'}
-        if slm_capture:
+        if automatic:
             metadata.update(capture_source=source, capture_master=self.group_for(source)[0],
                             capture_id=uuid4().hex,
                             source_file=str(self.paths[source][self.indices[source]]),
                             discard_after_settle=1,
-                            settle_seconds=self.slmCaptureSettleSpinBox.value())
+                            settle_seconds=settle)
         output = input_path(settings['outputDirectoryEdit']) / filename if destination is None else Path(destination)
         request = CaptureRequest(output, after,
                                  settings['overwriteCheckBox'] if overwrite is None else overwrite,
                                  settings['saveManifestCheckBox'], metadata, deadline)
-        if slm_capture:
-            if request.path.resolve() in {path.resolve() for paths in self.paths.values() for path in paths}:
+        if automatic:
+            if request.path.resolve() in self.capture_inputs:
                 raise ValueError('采集文件与输入图像路径相同，请更换保存目录，避免覆盖相位图。')
             request.discard_frames = 1
-            self.slm_capture_request = request
+            self.sync_capture_request = request
         self.camera.submit('capture', request)
 
     def capture_manual(self):
@@ -1332,6 +1358,15 @@ class MainWindow(QtWidgets.QMainWindow):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if hasattr(self, 'resize_timer'):
+            box = QtWidgets.QBoxLayout
+            compact = self.width() < 1160
+            direction = box.TopToBottom if compact else box.LeftToRight
+            if self.previewToolbarLayout.direction() != direction:
+                self.previewToolbarLayout.setDirection(direction)
+                for row, (position, section) in enumerate(self.device_sections):
+                    self.deviceConfigurationGrid.removeWidget(section)
+                    cell = (row, 0, 1, 2) if compact else position
+                    self.deviceConfigurationGrid.addWidget(section, *cell, QtCore.Qt.AlignTop)
             self.resize_timer.start(50)
 
     def update_actions(self, *_):
@@ -1349,22 +1384,23 @@ class MainWindow(QtWidgets.QMainWindow):
             ('断开中' if self.disconnecting else '连接 / 上传中' if transferring else '连接中' if waiting else '设备已连接' if self.connected else '设备未连接'))
         sync_capture = self.synchronizeDmdCcdCheckBox.isChecked()
         slm_source = self.slm_capture_source()
-        slm_running = self.slm_capture_running()
+        capturing = self.sync_capture_running()
         network = self.network_dmd()
         network_ready = network is None or network.ready
         paired = self.synchronizeSlmsCheckBox.isChecked() and all(self.device_enabled(k) for k in ('slm1', 'slm2'))
-        pair_ready = bool(self.paths['slm1'] and self.paths['slm2']) and (
-            [p.stem for p in self.paths['slm1']] == [p.stem for p in self.paths['slm2']])
+        pair_ready = paired and bool(self.paths['slm1']) and self.pairs_match()
         playable = any(self.paths[k] and (k == 'dmd' or not paired or pair_ready) for k in self.devices)
         source_ready = (not slm_source or bool(self.paths[slm_source])) and (not sync_capture or bool(self.paths['dmd']))
-        self.startAllButton.setEnabled(self.connected and playable and source_ready and not (waiting and (sync_capture or slm_source)) and not self.disconnecting and not transferring and network_ready)
+        self.startAllButton.setEnabled(self.connected and playable and source_ready and network_ready
+            and not (self.linked_displays or capturing or self.disconnecting or transferring)
+            and not (waiting and (sync_capture or slm_source)))
         self.stopAllButton.setEnabled(running or self.recording or self.recording_pending or transferring or (network is not None and network.ready))
         self.synchronizeSlmsCheckBox.setEnabled(not busy and not running)
         self.synchronizeDmdCcdCheckBox.setEnabled(
             self.device_enabled('dmd') and self.device_enabled('ccd')
-            and not self.timers['dmd'].isActive() and not slm_running and not waiting and not self.disconnecting and not transferring)
+            and not running and not waiting and not self.disconnecting and not transferring)
         self.slmCaptureSourceComboBox.setEnabled(not running and not waiting and not self.disconnecting and not transferring)
-        self.slmCaptureSettleSpinBox.setEnabled(bool(slm_source) and not running and not self.disconnecting and not transferring)
+        self.slmCaptureSettleSpinBox.setEnabled(bool(slm_source or sync_capture) and not running and not self.disconnecting and not transferring)
         for key in DISPLAY_KEYS:
             usable = bool(self.paths[key]) and self.device_enabled(key) and not self.disconnecting and not transferring
             if key in ('slm1', 'slm2') and paired:
@@ -1375,15 +1411,14 @@ class MainWindow(QtWidgets.QMainWindow):
             if key == 'dmd':
                 usable = usable and network_ready
             for suffix in ('PlayButton', 'PreviousButton', 'NextButton', 'FrameSpinBox'):
-                getattr(self, key + suffix).setEnabled(usable)
+                getattr(self, key + suffix).setEnabled(usable and key not in self.linked_displays and not (capturing and suffix == 'PlayButton'))
             getattr(self, key + 'PauseButton').setEnabled((running or (key == 'dmd' and network is not None and network_ready)) and usable)
         for key in DISPLAY_KEYS:
             for axis in ('X','Y'):
                 getattr(self, key + 'Offset' + axis + 'SpinBox').setEnabled(self.transform_editable(key))
-        editable = not slm_running and not self.disconnecting and not transferring and not self.toupcam.switching
+        editable = not capturing and not self.disconnecting and not transferring and not self.toupcam.switching
         self.ccdDetailStreamGroupBox.setEnabled(self.camera_ready and not self.disconnecting and not self.automation_active)
         switchable = (editable and not self.recording and not self.recording_pending
-                      and not (sync_capture and self.timers['dmd'].isActive())
                       and (bool(self.toupcam.geometry) or not self.demo))
         self.ccdDetailResolutionComboBox.setEnabled(switchable)
         self.ccdDetailFormatComboBox.setEnabled(switchable)
@@ -1392,7 +1427,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.ccdCaptureButton.setEnabled(self.camera_ready and self.received_frames > 0 and not self.disconnecting and not transferring)
         self.ccdRecordButton.setEnabled(self.camera_ready and self.received_frames > 0 and not self.recording_pending and not self.disconnecting and not transferring)
         self.ccdRecordButton.setText('正在处理…' if self.recording_pending else ('停止录像' if self.recording else '开始录像'))
-        self.dmdIntervalSpinBox.setEnabled(not self.timers['dmd'].isActive())
+        self.dmdIntervalSpinBox.setEnabled(not self.timers['dmd'].isActive() and not self.linked_displays)
         can_upload = network is not None and (network.demo or (network.controller is not None and network.controller.connected))
         self.dmdUploadButton.setEnabled(can_upload and not transferring and not self.disconnecting and not running)
         for key in (*DISPLAY_KEYS, 'ccd'):

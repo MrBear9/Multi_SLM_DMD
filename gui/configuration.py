@@ -52,6 +52,11 @@ def apply_values(window, values):
         raise ValueError('配置 values 必须是 JSON 对象。')
     controls = editors(window)
     values = dict(values)
+    # Older configurations stored independent DMD and SLM settle times.
+    if 'dmdSettleSpinBox' in values:
+        dmd_delay = values.pop('dmdSettleSpinBox')
+        if values.get('synchronizeDmdCcdCheckBox') or 'slmCaptureSettleSpinBox' not in values:
+            values['slmCaptureSettleSpinBox'] = dmd_delay
     for prefix in ('ccd', 'toupcam'):
         old_key = prefix + 'PreviewIntervalSpinBox'
         if old_key in values:

@@ -1,6 +1,7 @@
 """Reusable zkwx_slm image and device operations."""
 
 from __future__ import annotations
+import os
 from pathlib import Path
 from PIL import Image
 from .sdk import (
@@ -52,7 +53,7 @@ def select_monitor(monitors: list[Monitor], requested_index: int | None,
     )
 
 
-def collect_images(input_path: Path, start_id: str | None, limit: int | None) -> list[Path]:
+def collect_images(input_path: Path, start_id: str | None, limit: int | None, *, cancelled=None) -> list[Path]:
     if input_path.is_file():
         if input_path.suffix.lower() not in IMAGE_EXTENSIONS:
             raise ValueError(f"Unsupported image format: {input_path}")
@@ -60,14 +61,14 @@ def collect_images(input_path: Path, start_id: str | None, limit: int | None) ->
             raise ValueError("--start-id can be used only when --input is a directory.")
         paths = [input_path]
     elif input_path.is_dir():
-        paths = sorted(
-            (
-                path
-                for path in input_path.iterdir()
-                if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS
-            ),
-            key=natural_image_key,
-        )
+        paths = []
+        with os.scandir(input_path) as entries:
+            for entry in entries:
+                if cancelled and cancelled():
+                    raise InterruptedError('已取消图像导入。')
+                if os.path.splitext(entry.name)[1].lower() in IMAGE_EXTENSIONS and entry.is_file():
+                    paths.append(Path(entry.path))
+        paths.sort(key=natural_image_key)
         if not paths:
             raise RuntimeError(f"No supported phase images found in: {input_path}")
         if start_id is not None:

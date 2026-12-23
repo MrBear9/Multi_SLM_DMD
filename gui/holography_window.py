@@ -49,6 +49,7 @@ class HolographyWindow(ExperimentWindow):
     def __init__(self, controller):
         super().__init__(controller.window)
         uic.loadUi(str(TOOLS_ROOT/'ui'/'HolographyWindow.ui'), self)
+        self.resize(self.size().boundedTo(controller.window.size()))
         self.setWindowFlag(QtCore.Qt.WindowContextHelpButtonHint, True)
         self.help_dialog = None
         self.help_shortcut = QtWidgets.QShortcut(QtGui.QKeySequence('F1'), self)
@@ -156,7 +157,10 @@ class HolographyWindow(ExperimentWindow):
         self.log.setFixedHeight(145)
         self.progress.setFixedWidth(148)
         self.statusText.setSizePolicy(QtWidgets.QSizePolicy.Ignored,QtWidgets.QSizePolicy.Preferred)
-        self.parameterScroll.setFixedWidth(348)
+        # Let the window shrink past the full navigation's minimum width.
+        self.body.setMinimumWidth(880)
+        self.taskHint.setWordWrap(True)
+        self.parameterScroll.setFixedWidth(438)
         self.navigation.setFixedWidth(182)
         self.parameterLayout.setStretch(self.parameterLayout.count()-1,1)
         self.lutCurveLabel.setFixedHeight(156)
@@ -827,11 +831,10 @@ class HolographyWindow(ExperimentWindow):
                 self.settings.changed('camera_profile')
 
     def update_navigation(self):
-        compact = self.width()<1030
+        compact = self.width() < 1100
         self.navigation.setVisible(not compact)
         self.operation.setVisible(compact)
         self.operationLabel.setVisible(compact)
-        self.parameterScroll.setFixedWidth(324 if compact else 348)
         for label,field,choices in ((self.generationLabel,self.generationMethod,('generate','direct')),
                                     (self.geometryTypeLabel,self.geometryType,('geometry','registration'))):
             show = not compact and self.task in choices

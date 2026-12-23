@@ -118,7 +118,7 @@ def run_array(job, config, rpc, emit):
         # The capture callback also updates this instance when the first frame reveals its depth.
         count = config.array_count
         config = config.calibration_probes()[0]
-        scan = scan_focus(config, job, root/'focus', capture, emit)
+        scan = scan_focus(config, job, root/'focus', capture, emit, rpc=rpc)
         if job.get('focus_only'):
             return scan
         config = replace(scan,array_count=count)
