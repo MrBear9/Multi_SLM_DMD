@@ -122,8 +122,9 @@ class OpticalModel(nn.Module):
         self.register_buffer('xy', xy)
         height, width = shape
         self.propagators = nn.ModuleDict(propagators)
-        ox = (torch.arange(config.output_width) + .5) / config.output_width * config.target_width_um - config.target_width_um / 2
-        oy = (torch.arange(config.output_height) + .5) / config.output_height * config.target_height_um - config.target_height_um / 2
+        extent_x, extent_y = config.output_extent()
+        ox = (torch.arange(config.output_width) + .5) / config.output_width * extent_x - extent_x / 2
+        oy = (torch.arange(config.output_height) + .5) / config.output_height * extent_y - extent_y / 2
         oy, ox = torch.meshgrid(oy, ox, indexing='ij')
         extent = torch.tensor([width * pitch / 2, height * pitch / 2])
         self.register_buffer('output_grid', (torch.stack((ox, oy), -1) / extent)[None])

@@ -153,7 +153,7 @@ def run_geometry(job, config, rpc, emit):
     initial_roi=None
     if config.geometry_auto_exposure:
         camera=job.get('hardware',{}).get('camera',{})
-        initial=config.exposure_for(camera.get('exposure',config.geometry_exposure_us))
+        initial=camera['exposure']
         if config.geometry_detector=='ring' and not config.geometry_search_roi:
             if config.geometry_assistance=='automatic':
                 raise ValueError('圆环自动曝光需要搜索 ROI；请读取第三页 ROI 或启用逐点辅助。')

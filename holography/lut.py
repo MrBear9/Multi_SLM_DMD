@@ -28,8 +28,7 @@ def validate_settings(config):
         raise ValueError('LUT 灰度步长需要整数 1～8。')
     if config.lut_split not in ('vertical','horizontal') or type(config.lut_negative) is not bool:
         raise ValueError('LUT 分区或相位方向无效。')
-    for name in ('wavelength_nm','camera_white','capture_timeout','geometry_exposure_us',
-                 'reconstruction_exposure_us',config.mode+'_pitch_um'):
+    for name in ('wavelength_nm','camera_white','capture_timeout',config.mode+'_pitch_um'):
         value=getattr(config,name)
         if not math.isfinite(value) or value<=0:raise ValueError(name+' 必须为有限正数。')
     for name in ('lut_carrier_x','lut_carrier_y'):

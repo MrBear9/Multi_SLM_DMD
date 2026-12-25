@@ -14,7 +14,7 @@ class DmdBackend:
 
 DMD_BACKENDS = (
     DmdBackend('desktop', 'dmdEnabledCheckBox', 'dmdInputPathEdit', 'DMD · 显示器输出'),
-    DmdBackend('f4321', 'f4321EnabledCheckBox', 'f4321InputPathEdit', 'DMD · F4321 网络控制器'),
+    DmdBackend('f4321', 'f4321EnabledCheckBox', 'f4321InputPathEdit', 'DMD · F4321'),
 )
 
 

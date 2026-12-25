@@ -84,6 +84,7 @@ class HolographyWindow(ExperimentWindow):
         from .holography_lut import HolographyLutPanel
         self.lut_panel = HolographyLutPanel(self)
         self.settings = HolographySettings(self)
+        self.settings.preview_timer.timeout.connect(self.update_direct_summary)
         self.seedBrowse.clicked.connect(lambda: self.guarded(self.browse_seed))
         self.inspectRegistrationButton.clicked.connect(lambda: self.guarded(self.settings.inspect_registration))
         self.setup_workspace()
@@ -104,9 +105,6 @@ class HolographyWindow(ExperimentWindow):
         self.useGeometrySearchRoiButton.clicked.connect(lambda: self.guarded(self.use_geometry_search_roi))
         self.clearGeometrySearchRoiButton.clicked.connect(self.clear_geometry_search_roi)
         self.fitGeometryRangeButton.clicked.connect(lambda: self.guarded(self.settings.fit_geometry_range))
-        self.applyPreviewExposureButton.clicked.connect(lambda: self.guarded(controller.apply_preview_exposure))
-        self.readGeometryExposureButton.clicked.connect(lambda: self.guarded(lambda: self.read_exposure('geometry_exposure_us')))
-        self.readReconstructionExposureButton.clicked.connect(lambda: self.guarded(lambda: self.read_exposure('reconstruction_exposure_us')))
         self.set_values(replace(HolographyConfig.defaults(),array_count=0))
         self._exposure_default = True
         self.geometry_auto_exposure.clicked.connect(self.keep_exposure_choice)
@@ -355,6 +353,8 @@ class HolographyWindow(ExperimentWindow):
                 value = control.value()
             values[field.name] = value
         values.update(self.settings.values())
+        if values['operation'] == 'direct' and values['image_region'] == 'configured' and not self.settings.legacy_direct_scope:
+            values['direct_full_panel'] = False
         if values['mode']=='dual' and values['operation']=='feedback':
             # A single-panel seed is not an input to this job. Keep the editor intact.
             values.update(seed_result='',score_border_px=0)
@@ -405,13 +405,6 @@ class HolographyWindow(ExperimentWindow):
         for key in self.values().active_slms:
             for axis in ('width','height'):
                 getattr(self,key+'_controls_'+axis).setValue(getattr(self,key+'_'+axis).value())
-
-    def read_exposure(self, name):
-        window=self.controller.window
-        if not window.camera_ready or 'exposure' not in window.camera_parameters:
-            raise ValueError('请先连接相机并等待曝光参数返回。')
-        getattr(self,name).setValue(window.camera_parameters['exposure'])
-        self.log.appendPlainText('已读取相机当前曝光；任务中将按所选阶段保持固定。')
 
     def match_target_ratio(self):
         config = self.values().resolve_target_size()
@@ -653,16 +646,14 @@ class HolographyWindow(ExperimentWindow):
         if self.task!='direct' or self.settings.loading:
             return
         from ..holography.direct_plan import effective_pitch, factors, phase_shape, sweep, training_shape
-        self.direct_center_roi.setVisible(self.direct_full_panel.isChecked())
-        roi = self.direct_full_panel.isChecked() and self.direct_center_roi.isChecked()
-        for field in (self.direct_roi_width,self.direct_roi_height,self.directRoiWidthLabel,self.directRoiHeightLabel):
-            field.setVisible(roi)
-            field.setEnabled(roi)
         for name in ('direct_start_um','direct_stop_um','direct_step_um'):
             getattr(self,name).setVisible(self.direct_scan.isChecked())
             getattr(self,name+'Label').setVisible(self.direct_scan.isChecked())
         config = self.values()
         try:
+            if config.target:
+                from ..holography.target import image_job
+                config = image_job(config)
             total, _ = sweep(config)
             h,w = phase_shape(config)
             rh,rw = training_shape(config)
@@ -675,7 +666,7 @@ class HolographyWindow(ExperimentWindow):
             mib = h*w*factor**2*8/1024**2
             self.directSummary.setText(f'相位 {w}×{h} · ROI {rw}×{rh} · {physical} · {config.wavelength_nm:g} nm · 共 {total} 组\n'
                                        f'最大 FFT {w*factor}×{h*factor}，单个复数数组 {mib:.1f} MiB，训练需要多个数组。')
-        except ValueError as exc:
+        except (OSError, ValueError) as exc:
             self.directSummary.setText(str(exc))
 
     def update_array_optimization(self, *_):
@@ -816,7 +807,8 @@ class HolographyWindow(ExperimentWindow):
                 continue
             size=label.size()
             aspect=QtCore.Qt.KeepAspectRatio
-            if key not in ('input','raw') and self.operation.currentIndex() != OPERATIONS.index('direct'):
+            native = self.settings.uses_native_preview()
+            if key not in ('input','raw') and self.task != 'direct' and not native:
                 ratio=self.target_width_um.value()/max(self.target_height_um.value(),.001)
                 width=min(size.width(),int(size.height()*ratio))
                 size=QtCore.QSize(max(1,width),max(1,int(width/ratio)))

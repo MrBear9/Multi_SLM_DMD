@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image
 
 from .dot_array import array_profile, detect, orientations, staged_details, staged_solution
-from .geometry import validate_profile
+from .geometry import project, roi_info, validate_profile
 from .acquisition import load_capture
 from .sparse import generate_array
 from .geometry_exposure import lock_array_exposure, verify_locked_exposure
@@ -17,15 +17,50 @@ from .illumination_scan import scan_layer
 
 
 LAYERS = ('slm1', 'slm2')
+DMD_AXIS = np.linspace(.14, .86, 9)
 
 
 def dmd_array(width,height):
     image = np.zeros((height,width),np.uint8)
-    for y in np.linspace(.14,.86,9)*(height-1):
-        for x in np.linspace(.14,.86,9)*(width-1):
+    for y in DMD_AXIS*(height-1):
+        for x in DMD_AXIS*(width-1):
             cv2.circle(image,(round(x*16),round(y*16)),max(24,round(min(width,height)*.014*16)),
                        255,-1,shift=4)
     return image
+
+
+def detect_reference(raw, background, folder, probe):
+    try:
+        return detect(raw,background,folder,probe)
+    except ValueError:
+        # A sharply imaged binary disk can be wider than the spot detector's
+        # integration window. Retry at a smaller scale, retaining raw CCD coordinates.
+        h,w = raw.shape[:2]
+        scale = 480/max(h,w)
+        if scale >= 1 or background.shape != raw.shape:
+            raise
+        size = (round(w*scale),round(h*scale))
+        images = [cv2.resize(frame,size,interpolation=cv2.INTER_AREA) for frame in (raw,background)]
+        grid = detect(*images,folder,probe)
+        return (grid+.5)*[w/size[0],h/size[1]]-.5
+
+
+def dmd_reference_quad(grid):
+    """Estimate the displayed image boundary, not just the inner 72% dot span."""
+    uv = np.stack(np.meshgrid(DMD_AXIS, DMD_AXIS), axis=-1).reshape(-1, 2)
+    xy = grid.reshape(-1, 2)
+    matrix, _ = cv2.findHomography(uv, xy, 0)
+    if matrix is None:
+        return None
+    try:
+        error = np.linalg.norm(project(matrix, uv)-xy, axis=1)
+        pitch = min(np.median(np.linalg.norm(np.diff(grid, axis=i), axis=2)) for i in (0, 1))
+        quad = project(matrix, [[0,0], [1,0], [1,1], [0,1]])
+        if error.max() < .25*pitch and cv2.isContourConvex(np.float32(quad)):
+            return quad.tolist()
+    except ValueError:
+        pass
+    return None
 
 
 def grid_center(grid):
@@ -142,7 +177,8 @@ def run_alignment(job, config, rpc, emit):
             source = {'corner_markers':'角标','coarse_25':'25 点引导'}.get(info['orientation_source'],'整幅匹配')
             emit('log', message=f'{name} · {source} · {len(centers)}/{len(points)} 点，拟合 RMS {info["fit_rms_px"]:.2f} px')
         else:
-            points = detect(raw,bg,folder,probe)
+            detector = detect if key else detect_reference
+            points = detector(raw,bg,folder,probe)
             centers = points.tolist()
         middle = grid_center(points)
         if not np.isfinite(middle).all() and name.endswith(('_base', '_verify')):
@@ -246,6 +282,11 @@ def run_alignment(job, config, rpc, emit):
             profile['alignment_layer'] = key
             validate_profile(profile,c,raw_shape=bg.shape)
             row.update(geometry=profile,verification_max_px=max(profile['validation_errors_px']))
+        elif fine_count == 81:
+            row['verified_quad_ccd_px'] = checked[[0,0,8,8], [0,8,8,0]].tolist()
+        else:
+            row['verified_quad_ccd_px'] = roi_info(info['matrix'],c,bg.shape)['quad']
+        row['verified_center_ccd_px'] = grid_center(checked).tolist()
         previous = [baseline[key+'Offset'+axis+'SpinBox'] for axis in 'XY']
         row.update(previous_panel_px=previous, proposed_panel_px=[a+b for a,b in zip(previous,delta)],
                    verified_error_ccd_px=residual)
@@ -256,6 +297,7 @@ def run_alignment(job, config, rpc, emit):
     if np.linalg.norm(repeat[4,4]-center)>config.align_tolerance_px:
         raise ValueError('DMD 基准中心复拍发生漂移，请稳定光路后重测。')
     report = dict(schema=1,kind='dmd_slm_alignment',reference_ccd_px=center.tolist(),layers=layers,
+                  raw_shape=list(dark_frame.shape[:2]), reference_quad_ccd_px=dmd_reference_quad(ref_grid),
                   reference_exposure_us=reference_exposure, probe_size_um=probe_size,
                   array_count=config.array_count, array_mode=config.array_mode,
                   status='verified_pending_confirmation',hardware=job['hardware'])

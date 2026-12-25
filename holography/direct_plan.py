@@ -35,7 +35,7 @@ def effective_pitch(config, result=None):
 
 
 def training_shape(config):
-    if config.direct_full_panel and config.direct_center_roi:
+    if config.direct_center_roi and (config.direct_full_panel or config.image_region != 'configured'):
         roi = config.direct_roi_height, config.direct_roi_width
         if any(type(r) is not int or not 1 <= r <= s for r,s in zip(roi,phase_shape(config))):
             raise ValueError('中心 ROI 必须在 1920×1080 相位范围内。')
@@ -83,7 +83,7 @@ def sweep(config):
     return count*len(ps)*len(ks)*len(kernels), runs
 
 
-def target_amplitude(path, shape, roi=None):
+def target_amplitude(path, shape, roi=None, *, legacy_center=True):
     import numpy as np
     from PIL import Image
 
@@ -92,8 +92,8 @@ def target_amplitude(path, shape, roi=None):
     with Image.open(path) as source:
         if source.width < width or source.height < height:
             raise ValueError(f'原始目标图至少需要 {width}×{height} px，请减小训练 ROI 或选择更大的图像。')
-        x = (source.width - width + 1 - source.width % 2) // 2
-        y = (source.height - height + 1 - source.height % 2) // 2
+        x = (source.width - width + int(legacy_center and source.width % 2 == 0)) // 2
+        y = (source.height - height + int(legacy_center and source.height % 2 == 0)) // 2
         green = np.asarray(source.crop((x,y,x+width,y+height)).convert('RGB'),
                            dtype=np.float32)[:, :, 1] / 255
     amplitude = np.sqrt(np.where(green <= .04045, green / 12.92, ((green+.055)/1.055)**2.4))
@@ -105,4 +105,5 @@ def target_amplitude(path, shape, roi=None):
 
 
 def direct_target(path, config):
-    return target_amplitude(path,phase_shape(config),training_shape(config))
+    return target_amplitude(path,phase_shape(config),training_shape(config),
+                            legacy_center=config.image_region == 'configured')

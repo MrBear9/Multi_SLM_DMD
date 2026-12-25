@@ -32,7 +32,9 @@ def run(job, rpc=None):
     import numpy as np
     from PIL import Image
 
-    config = HolographyConfig.from_dict(job['config'])
+    from .target import image_job, image_slices
+    config = image_job(HolographyConfig.from_dict(job['config']))
+    job['config'] = asdict(config)
     if config.operation == 'array_test':
         from .optimized_array import optimize_array
         result, _ = optimize_array(config, Path(job['output']), emit)
@@ -94,9 +96,10 @@ def run(job, rpc=None):
         source = getattr(config,key+'_lut_source')
         emit('log',message=f'{key} LUT：'+({'model':'自动：无模型时为理想曲线，允许模型拟合',
             'ideal':'固定理想线性曲线','measured':'独立实测曲线（固定）'}[source]))
+    extent_x, extent_y = config.output_extent()
     emit('log', message=f'目标计算：{config.output_width}×{config.output_height}；'
-         f'目标采样：{config.target_width_um/config.output_width:g}×'
-         f'{config.target_height_um/config.output_height:g} μm')
+         f'目标采样：{extent_x/config.output_width:g}×'
+         f'{extent_y/config.output_height:g} μm')
     from .metrics import amplitude_loss as loss_fn
     from .model_fitting import ModelTrainer, load_model
     if config.model_path:
@@ -129,7 +132,7 @@ def run(job, rpc=None):
         return torch.from_numpy(observed)[None,None].to(device)
 
     seed_gray = None
-    scoring = (slice(None),slice(None))
+    scoring = image_slices(config)
     if config.operation == 'feedback' and config.seed_result:
         import hashlib
         from .target_registration import seed_data, seed_record, seed_sampling, feedback_target
@@ -201,7 +204,7 @@ def run(job, rpc=None):
         for step in range(config.steps):
             optimizer.zero_grad()
             prediction=model({k:model.native_gray(p,k) for k,p in controls.items()})
-            loss=loss_fn(prediction,target)
+            loss=loss_fn(prediction[...,scoring[0],scoring[1]],target[...,scoring[0],scoring[1]])
             if not torch.isfinite(loss):raise ValueError('相位优化出现非有限损失。')
             loss.backward();optimizer.step()
             with torch.no_grad():

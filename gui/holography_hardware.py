@@ -10,7 +10,7 @@ from PyQt5 import QtCore, QtWidgets
 
 from ..holography.acquisition import FrameBatch
 from ..utils.image_transforms import ImageTransform
-from .configuration import pil_image_qimage
+from .configuration import PANEL_FIELDS, pil_image_qimage
 
 @dataclass
 class Request:
@@ -101,8 +101,8 @@ class HardwareBridge(QtCore.QObject):
                     settings = dict(values)
                     settings.update({key + 'RotationSpinBox': 0,
                         key + 'HorizontalFlipCheckBox': False, key + 'VerticalFlipCheckBox': False,
-                        key + 'OffsetXSpinBox': 0, key + 'OffsetYSpinBox': 0,
-                        'dmdPixelModeComboBox': '保持原图', 'slm1BackgroundSpinBox': 0})
+                        'dmdPixelModeComboBox': '保持原图'})
+                    settings.update({key + suffix: 0 for suffix in PANEL_FIELDS})
                     window.devices[key].show(file, settings, calibration=True)
                     window.source_images[key], window.images[key] = preview, full_preview
                     window.refresh_preview(key)
@@ -147,8 +147,7 @@ class HardwareBridge(QtCore.QObject):
             if key not in prepared:
                 window.inputs.restore_display(key, values)
         for key in ('dmd', 'slm1', 'slm2'):
-            for suffix in ('RotationSpinBox', 'HorizontalFlipCheckBox', 'VerticalFlipCheckBox',
-                           'OffsetXSpinBox', 'OffsetYSpinBox'):
+            for suffix in ('RotationSpinBox', 'HorizontalFlipCheckBox', 'VerticalFlipCheckBox', *PANEL_FIELDS):
                 control = getattr(window, key + suffix, None)
                 if control is None:
                     continue
@@ -158,7 +157,5 @@ class HardwareBridge(QtCore.QObject):
                     else:
                         control.setValue(values[key + suffix])
         window.settings = dict(values)
-        with QtCore.QSignalBlocker(window.slm1BackgroundSpinBox):
-            window.slm1BackgroundSpinBox.setValue(values['slm1BackgroundSpinBox'])
         window.sync_transform_values()
 

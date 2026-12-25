@@ -6,8 +6,8 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>1440</width>
-    <height>1020</height>
+    <width>1920</width>
+    <height>1100</height>
    </rect>
   </property>
   <property name="minimumSize">
@@ -27,7 +27,7 @@ QLabel#titleLabel { font-size: 24px; font-weight: 600; color: #13243b; }
 QLabel#sessionHintLabel, QLabel#previewHintLabel { color: #687b92; }
 QLabel#connectionStateLabel { color: #62758d; background: #e6ecf5; border-radius: 12px; padding: 8px 14px; }
 QTabWidget::pane { border: 1px solid #d9e2ed; background: #f8fafc; border-radius: 8px; }
-QTabBar::tab { background: #e8eef6; color: #60728b; padding: 12px 30px; margin-right: 6px; border-top-left-radius: 7px; border-top-right-radius: 7px; font-weight: 600; }
+QTabBar::tab { background: #e8eef6; color: #60728b; padding: 6px 22px; margin-right: 6px; border-top-left-radius: 7px; border-top-right-radius: 7px; font-weight: 600; }
 QTabBar::tab:selected { background: #ffffff; color: #2468d4; border-bottom: 3px solid #3478ed; }
 QGroupBox { background: #ffffff; border: 1px solid #dbe3ef; border-radius: 8px; margin-top: 14px; padding: 14px 10px 10px 10px; font-weight: 600; }
 QGroupBox::title { subcontrol-origin: margin; left: 14px; padding: 0 6px; color: #274569; }
@@ -45,25 +45,26 @@ QPushButton:disabled { color: #98a5b7; background: #f4f6f9; border-color: #e0e6e
 QPushButton#connectDevicesButton, QPushButton#startAllButton { background: #286bdb; color: white; border-color: #286bdb; font-weight: 600; }
 QPushButton#startAllButton:disabled { background: #c4d5f0; border-color: #c4d5f0; color: #f7faff; }
 QPushButton#stopAllButton { color: #b44b57; border-color: #e7c3c9; }
-QLabel#dmdPreviewLabel, QLabel#slm1PreviewLabel, QLabel#slm2PreviewLabel, QLabel#ccdPreviewLabel { background: #101b2b; color: #8ea4c0; border: 1px solid #263b55; border-radius: 6px; font-size: 15px; }
+QLabel#dmdPreviewLabel, QLabel#slm1PreviewLabel, QLabel#slm2PreviewLabel, QLabel#ccdPreviewLabel { background: #101b2b; color: #8ea4c0; border: 1px solid #263b55; border-radius: 2px; font-size: 15px; }
 QCheckBox { spacing: 7px; }
 QScrollArea { border: none; background: transparent; }
 QWidget#configurationScrollContents, QWidget#previewScrollContents { background: #f8fafc; }
 QStatusBar { background: #eaf0f7; color: #647790; }
 
 QFrame#dmdPreviewCard, QFrame#slm1PreviewCard, QFrame#slm2PreviewCard, QFrame#ccdPreviewCard { background: white; border: 1px solid #d8e2ef; border-radius: 10px; }
-QLabel#dmdTitleLabel, QLabel#slm1TitleLabel, QLabel#slm2TitleLabel, QLabel#ccdTitleLabel { font-size: 14px; font-weight: 600; color: #203958; }
-QLabel#dmdBadgeLabel, QLabel#slm1BadgeLabel, QLabel#slm2BadgeLabel, QLabel#ccdBadgeLabel { background: #eaf1fb; color: #3168ae; border-radius: 4px; padding: 4px 0; qproperty-alignment: AlignCenter; font-weight: 600; }
-QLabel#dmdStateLabel, QLabel#slm1StateLabel, QLabel#slm2StateLabel, QLabel#ccdStateLabel { color: #608078; font-size: 11px; }
-QLabel#dmdPanelInfoLabel, QLabel#slm1PanelInfoLabel, QLabel#slm2PanelInfoLabel, QLabel#ccdPanelInfoLabel, QLabel#dmdActiveAreaLabel, QLabel#slm1ActiveAreaLabel, QLabel#slm2ActiveAreaLabel, QLabel#ccdActiveAreaLabel { color: #65788f; font-size: 11px; }
+QLabel#dmdTitleLabel, QLabel#slm1TitleLabel, QLabel#slm2TitleLabel, QLabel#ccdTitleLabel { font-size: 12px; font-weight: 600; color: #203958; }
+QLabel#dmdStateLabel, QLabel#slm1StateLabel, QLabel#slm2StateLabel, QLabel#ccdStateLabel { max-height: 17px; color: #608078; font-size: 11px; }
+QLabel#dmdPanelInfoLabel, QLabel#slm1PanelInfoLabel, QLabel#slm2PanelInfoLabel, QLabel#ccdPanelInfoLabel, QLabel#dmdActiveAreaLabel, QLabel#slm1ActiveAreaLabel, QLabel#slm2ActiveAreaLabel, QLabel#ccdActiveAreaLabel { min-width: 1px; min-height: 17px; max-height: 17px; color: #65788f; font-size: 11px; }
 QLabel#dmdFrameInfoLabel, QLabel#slm1FrameInfoLabel, QLabel#slm2FrameInfoLabel, QLabel#ccdFrameInfoLabel { color: #536b86; font-size: 11px; }
+QLabel#dmdFrameInfoLabel, QLabel#slm1FrameInfoLabel, QLabel#slm2FrameInfoLabel { min-height: 17px; max-height: 17px; }
 QLabel#previewHintLabel { font-size: 14px; font-weight: 600; color: #29476b; }
-QLabel#dmdOutputHintLabel, QLabel#slm1OutputHintLabel { color: #7e8ea2; font-size: 11px; }
-QFrame#dmdPreviewCard QPushButton, QFrame#slm1PreviewCard QPushButton, QFrame#slm2PreviewCard QPushButton, QFrame#ccdPreviewCard QPushButton { padding: 5px 4px; }
-
+QWidget#previewPage QPushButton { padding: 4px 8px; }
+QWidget#previewScrollContents QPushButton { font-size: 13px; padding: 5px 3px; }
+QWidget#previewPage QComboBox, QWidget#previewPage QSpinBox, QWidget#previewPage QDoubleSpinBox { min-height: 18px; padding: 3px 5px; }
+QWidget#previewScrollContents QCheckBox { spacing: 2px; }
+QWidget#previewScrollContents QComboBox, QWidget#previewScrollContents QSpinBox, QWidget#previewScrollContents QDoubleSpinBox { min-height: 16px; padding: 1px 3px; }
+QLabel#ccdFramesReceivedLabel { min-width: 1px; min-height: 17px; max-height: 17px; color: #65788f; font-size: 11px; }
 QWidget#dmdControlsWidget, QWidget#slm1ControlsWidget, QWidget#slm2ControlsWidget, QWidget#ccdControlsWidget { background: transparent; }
-QWidget#dmdControlsWidget QComboBox, QWidget#slm1ControlsWidget QComboBox, QWidget#slm2ControlsWidget QComboBox, QWidget#ccdControlsWidget QComboBox { min-height: 18px; padding: 4px 7px; }
-QWidget#dmdControlsWidget QSpinBox, QWidget#slm1ControlsWidget QSpinBox, QWidget#slm2ControlsWidget QSpinBox, QWidget#ccdControlsWidget QDoubleSpinBox { min-height: 18px; padding: 4px 5px; }
 
 QLabel#ccdDetailTitleLabel { font-size: 16px; font-weight: 600; color: #203958; }
 QLabel#ccdDetailStateLabel, QLabel#ccdDetailImageSizeLabel, QLabel#ccdDetailFrameLabel, QLabel#ccdDetailCursorLabel, QLabel#ccdDetailPixelValueLabel, QLabel#ccdDetailNavigatorHintLabel, QLabel#ccdDetailRoiCoordinatesLabel, QLabel#ccdDetailInteractionHintLabel { color: #687b92; }
@@ -81,19 +82,19 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
   <widget class="QWidget" name="centralWidget">
    <layout class="QVBoxLayout" name="mainLayout">
     <property name="spacing">
-     <number>8</number>
+     <number>4</number>
     </property>
     <property name="leftMargin">
-     <number>20</number>
+     <number>10</number>
     </property>
     <property name="topMargin">
-     <number>12</number>
+     <number>5</number>
     </property>
     <property name="rightMargin">
-     <number>20</number>
+     <number>10</number>
     </property>
     <property name="bottomMargin">
-     <number>20</number>
+     <number>10</number>
     </property>
     <item>
      <layout class="QHBoxLayout" name="headerLayout">
@@ -115,7 +116,7 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
         <property name="sizeHint">
          <size>
           <width>20</width>
-          <height>20</height>
+          <height>0</height>
          </size>
         </property>
        </spacer>
@@ -143,124 +144,149 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
          <number>10</number>
         </property>
         <item>
+         <widget class="QGroupBox" name="sessionGroupBox">
+          <property name="title"><string>实验与文件</string></property>
+          <layout class="QHBoxLayout" name="sessionLayout" stretch="1,0">
+           <property name="spacing"><number>20</number></property>
+           <item>
+            <widget class="QWidget" name="sessionFields" native="true">
+             <layout class="QGridLayout" name="sessionFormLayout" columnstretch="0,1">
+              <property name="leftMargin"><number>0</number></property>
+              <property name="topMargin"><number>0</number></property>
+              <property name="rightMargin"><number>0</number></property>
+              <property name="bottomMargin"><number>0</number></property>
+              <property name="spacing"><number>8</number></property>
+              <item row="0" column="0">
+               <widget class="QLabel" name="sessionNameEditLabel">
+                <property name="text">
+                 <string>实验名称</string>
+                </property>
+                <property name="buddy">
+                 <cstring>sessionNameEdit</cstring>
+                </property>
+               </widget>
+              </item>
+              <item row="0" column="1">
+               <layout class="QHBoxLayout" name="sessionOptionsLayout">
+                <property name="spacing"><number>10</number></property>
+                <item>
+                 <widget class="QLineEdit" name="sessionNameEdit">
+                  <property name="text">
+                   <string>光学对准实验</string>
+                  </property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QCheckBox" name="saveManifestCheckBox">
+                  <property name="text">
+                   <string>保存采集记录</string>
+                  </property>
+                  <property name="checked">
+                   <bool>true</bool>
+                  </property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QCheckBox" name="overwriteCheckBox">
+                  <property name="text">
+                   <string>覆盖同名文件</string>
+                  </property>
+                  <property name="checked">
+                   <bool>false</bool>
+                  </property>
+                 </widget>
+                </item>
+               </layout>
+              </item>
+              <item row="1" column="0">
+               <widget class="QLabel" name="outputDirectoryEditLabel">
+                <property name="text">
+                 <string>保存目录</string>
+                </property>
+               </widget>
+              </item>
+              <item row="1" column="1">
+               <layout class="QHBoxLayout" name="outputDirectoryEditLayout">
+                <property name="spacing">
+                 <number>10</number>
+                </property>
+                <item>
+                 <widget class="QLineEdit" name="outputDirectoryEdit">
+                  <property name="text">
+                   <string>output/dvp2_camera</string>
+                  </property>
+                  <property name="toolTip">
+                   <string>output/dvp2_camera</string>
+                  </property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QPushButton" name="outputDirectoryEditBrowseButton">
+                  <property name="text">
+                   <string>浏览…</string>
+                  </property>
+                  <property name="enabled">
+                   <bool>true</bool>
+                  </property>
+                 </widget>
+                </item>
+               </layout>
+              </item>
+             </layout>
+            </widget>
+           </item>
+           <item>
+            <layout class="QGridLayout" name="configurationActionsLayout" columnstretch="1,1,1">
+             <property name="spacing"><number>8</number></property>
+             <item row="0" column="0">
+              <widget class="QPushButton" name="loadConfigurationButton">
+               <property name="text"><string>载入配置</string></property>
+              </widget>
+             </item>
+             <item row="0" column="1">
+              <widget class="QPushButton" name="saveConfigurationButton">
+               <property name="text"><string>保存配置</string></property>
+              </widget>
+             </item>
+             <item row="0" column="2">
+              <widget class="QPushButton" name="connectDevicesButton">
+               <property name="text"><string>连接设备</string></property>
+              </widget>
+             </item>
+             <item row="1" column="0">
+              <widget class="QPushButton" name="enumerateDevicesButton">
+               <property name="text"><string>枚举设备</string></property>
+              </widget>
+             </item>
+             <item row="1" column="1">
+              <widget class="QPushButton" name="validateConfigurationButton">
+               <property name="text"><string>检查参数</string></property>
+              </widget>
+             </item>
+             <item row="1" column="2">
+              <widget class="QPushButton" name="holographySetupButton">
+               <property name="text"><string>全息生成…</string></property>
+              </widget>
+             </item>
+            </layout>
+           </item>
+          </layout>
+         </widget>
+        </item>
+        <item>
          <widget class="QScrollArea" name="configurationScrollArea">
           <property name="widgetResizable">
            <bool>true</bool>
           </property>
           <widget class="QWidget" name="configurationScrollContents">
            <layout class="QVBoxLayout" name="configurationContentLayout">
+            <property name="leftMargin"><number>0</number></property>
+            <property name="rightMargin"><number>0</number></property>
+            <property name="topMargin"><number>0</number></property>
+            <property name="bottomMargin"><number>0</number></property>
             <property name="spacing">
              <number>10</number>
             </property>
-            <item>
-             <widget class="QGroupBox" name="sessionGroupBox">
-              <property name="title">
-               <string>实验与文件</string>
-              </property>
-              <layout class="QFormLayout" name="sessionFormLayout">
-               <property name="spacing">
-                <number>10</number>
-               </property>
-               <property name="fieldGrowthPolicy">
-                <enum>QFormLayout::AllNonFixedFieldsGrow</enum>
-               </property>
-               <property name="labelAlignment">
-                <set>Qt::AlignRight|Qt::AlignVCenter</set>
-               </property>
-               <item row="0" column="0">
-                <widget class="QLabel" name="sessionNameEditLabel">
-                 <property name="text">
-                  <string>实验名称</string>
-                 </property>
-                 <property name="buddy">
-                  <cstring>sessionNameEdit</cstring>
-                 </property>
-                </widget>
-               </item>
-               <item row="0" column="1">
-                <widget class="QLineEdit" name="sessionNameEdit">
-                 <property name="text">
-                  <string>光学对准实验</string>
-                 </property>
-                </widget>
-               </item>
-               <item row="1" column="0">
-                <widget class="QLabel" name="outputDirectoryEditLabel">
-                 <property name="text">
-                  <string>保存目录</string>
-                 </property>
-                </widget>
-               </item>
-               <item row="1" column="1">
-                <layout class="QHBoxLayout" name="outputDirectoryEditLayout">
-                 <property name="spacing">
-                  <number>10</number>
-                 </property>
-                 <item>
-                  <widget class="QLineEdit" name="outputDirectoryEdit">
-                   <property name="text">
-                    <string>output/dvp2_camera</string>
-                   </property>
-                   <property name="toolTip">
-                    <string>output/dvp2_camera</string>
-                   </property>
-                  </widget>
-                 </item>
-                 <item>
-                  <widget class="QPushButton" name="outputDirectoryEditBrowseButton">
-                   <property name="text">
-                    <string>浏览…</string>
-                   </property>
-                   <property name="enabled">
-                    <bool>true</bool>
-                   </property>
-                  </widget>
-                 </item>
-                </layout>
-               </item>
-               <item row="2" column="1">
-                <layout class="QHBoxLayout" name="sessionOptionsLayout">
-                 <property name="spacing">
-                  <number>10</number>
-                 </property>
-                 <item>
-                  <widget class="QCheckBox" name="saveManifestCheckBox">
-                   <property name="text">
-                    <string>保存采集记录</string>
-                   </property>
-                   <property name="checked">
-                    <bool>true</bool>
-                   </property>
-                  </widget>
-                 </item>
-                 <item>
-                  <widget class="QCheckBox" name="overwriteCheckBox">
-                   <property name="text">
-                    <string>覆盖同名文件</string>
-                   </property>
-                   <property name="checked">
-                    <bool>false</bool>
-                   </property>
-                  </widget>
-                 </item>
-                 <item>
-                  <spacer name="sessionOptionsLayoutSpacer">
-                   <property name="orientation">
-                    <enum>Qt::Horizontal</enum>
-                   </property>
-                   <property name="sizeHint">
-                    <size>
-                     <width>20</width>
-                     <height>20</height>
-                    </size>
-                   </property>
-                  </spacer>
-                 </item>
-                </layout>
-               </item>
-              </layout>
-             </widget>
-            </item>
             <item>
              <layout class="QGridLayout" name="deviceConfigurationGrid">
               <property name="spacing">
@@ -502,29 +528,6 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                    </property>
                   </widget>
                  </item>
-                 <item row="4" column="0">
-                  <widget class="QLabel" name="slm1BackgroundSpinBoxLabel">
-                   <property name="text">
-                    <string>外围灰度</string>
-                   </property>
-                   <property name="buddy">
-                    <cstring>slm1BackgroundSpinBox</cstring>
-                   </property>
-                  </widget>
-                 </item>
-                 <item row="4" column="1">
-                  <widget class="QSpinBox" name="slm1BackgroundSpinBox">
-                   <property name="minimum">
-                    <number>0</number>
-                   </property>
-                   <property name="maximum">
-                    <number>255</number>
-                   </property>
-                   <property name="value">
-                    <number>0</number>
-                   </property>
-                  </widget>
-                 </item>
                  <item row="3" column="2">
                   <widget class="QLabel" name="slm1IntervalSpinBoxLabel">
                    <property name="text">
@@ -557,7 +560,7 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                    </property>
                   </widget>
                  </item>
-                 <item row="4" column="2" colspan="2">
+                 <item row="4" column="0" colspan="4">
                   <widget class="QLabel" name="slm1GeometryLabel">
                    <property name="text">
                     <string>1920 × 1080 · 有效区通常为 768 × 768</string>
@@ -2363,81 +2366,6 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
           </widget>
          </widget>
         </item>
-        <item>
-         <layout class="QHBoxLayout" name="configurationActionsLayout">
-          <property name="spacing">
-           <number>10</number>
-          </property>
-          <item>
-           <widget class="QPushButton" name="loadConfigurationButton">
-            <property name="text">
-             <string>载入配置</string>
-            </property>
-            <property name="enabled">
-             <bool>true</bool>
-            </property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QPushButton" name="saveConfigurationButton">
-            <property name="text">
-             <string>保存配置</string>
-            </property>
-            <property name="enabled">
-             <bool>true</bool>
-            </property>
-           </widget>
-          </item>
-          <item>
-           <spacer name="configurationActionsLayoutSpacer">
-            <property name="orientation">
-             <enum>Qt::Horizontal</enum>
-            </property>
-            <property name="sizeHint">
-             <size>
-              <width>20</width>
-              <height>20</height>
-             </size>
-            </property>
-           </spacer>
-          </item>
-          <item>
-           <widget class="QPushButton" name="enumerateDevicesButton">
-            <property name="text">
-             <string>枚举设备</string>
-            </property>
-            <property name="enabled">
-             <bool>true</bool>
-            </property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QPushButton" name="validateConfigurationButton">
-            <property name="text">
-             <string>检查参数</string>
-            </property>
-            <property name="enabled">
-             <bool>true</bool>
-            </property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QPushButton" name="holographySetupButton">
-            <property name="text"><string>全息生成…</string></property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QPushButton" name="connectDevicesButton">
-            <property name="text">
-             <string>连接设备</string>
-            </property>
-            <property name="enabled">
-             <bool>true</bool>
-            </property>
-           </widget>
-          </item>
-         </layout>
-        </item>
        </layout>
       </widget>
       <widget class="QWidget" name="previewPage">
@@ -2446,24 +2374,24 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
        </attribute>
        <layout class="QVBoxLayout" name="previewPageLayout">
         <property name="spacing">
-         <number>10</number>
+         <number>5</number>
         </property>
         <property name="leftMargin">
-         <number>12</number>
+         <number>4</number>
         </property>
         <property name="rightMargin">
-         <number>12</number>
+         <number>4</number>
         </property>
         <property name="topMargin">
-         <number>12</number>
+         <number>4</number>
         </property>
         <property name="bottomMargin">
-         <number>12</number>
+         <number>4</number>
         </property>
         <item>
          <layout class="QHBoxLayout" name="previewToolbarLayout">
           <property name="spacing">
-           <number>14</number>
+           <number>6</number>
           </property>
           <property name="leftMargin">
            <number>0</number>
@@ -2589,7 +2517,7 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
           <widget class="QWidget" name="previewScrollContents">
            <layout class="QGridLayout" name="previewGridLayout" rowstretch="1,1" columnstretch="1,1">
             <property name="spacing">
-             <number>12</number>
+             <number>6</number>
             </property>
             <property name="leftMargin">
              <number>0</number>
@@ -2605,150 +2533,36 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
             </property>
             <item row="0" column="0">
              <widget class="QFrame" name="dmdPreviewCard">
-              <layout class="QVBoxLayout" name="dmdPreviewLayout">
-               <property name="spacing">
-                <number>7</number>
-               </property>
-               <property name="leftMargin">
-                <number>12</number>
-               </property>
-               <property name="rightMargin">
-                <number>12</number>
-               </property>
-               <property name="topMargin">
-                <number>12</number>
-               </property>
-               <property name="bottomMargin">
-                <number>12</number>
-               </property>
+              <layout class="QHBoxLayout" name="dmdPreviewLayout" stretch="1,0">
+               <property name="leftMargin"><number>4</number></property>
+               <property name="topMargin"><number>4</number></property>
+               <property name="rightMargin"><number>5</number></property>
+               <property name="bottomMargin"><number>4</number></property>
+               <property name="spacing"><number>6</number></property>
                <item>
-                <layout class="QHBoxLayout" name="dmdHeaderLayout">
-                 <property name="spacing">
-                  <number>8</number>
-                 </property>
-                 <property name="leftMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="rightMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="topMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="bottomMargin">
-                  <number>0</number>
-                 </property>
+                <layout class="QVBoxLayout" name="dmdImageLayout">
+                 <property name="spacing"><number>3</number></property>
                  <item>
-                  <widget class="QLabel" name="dmdBadgeLabel">
-                   <property name="text">
-                    <string>01</string>
-                   </property>
-                   <property name="minimumSize">
-                    <size>
-                     <width>26</width>
-                     <height>0</height>
-                    </size>
-                   </property>
-                   <property name="maximumSize">
-                    <size>
-                     <width>26</width>
-                     <height>16777215</height>
-                    </size>
-                   </property>
-                  </widget>
+                  <layout class="QHBoxLayout" name="dmdHeaderLayout" stretch="1,0">
+                   <property name="spacing"><number>3</number></property>
+                   <item>
+                    <widget class="QLabel" name="dmdTitleLabel">
+                     <property name="text"><string>DMD · 输入调制</string></property>
+                     <property name="sizePolicy">
+                      <sizepolicy hsizetype="Ignored" vsizetype="Fixed">
+                       <horstretch>0</horstretch>
+                       <verstretch>0</verstretch>
+                      </sizepolicy>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QLabel" name="dmdStateLabel">
+                     <property name="text"><string>● 未连接</string></property>
+                    </widget>
+                   </item>
+                  </layout>
                  </item>
-                 <item>
-                  <widget class="QLabel" name="dmdTitleLabel">
-                   <property name="text">
-                    <string>DMD · 输入调制</string>
-                   </property>
-                  </widget>
-                 </item>
-                 <item>
-                  <spacer name="dmdHeaderLayoutSpacer">
-                   <property name="orientation">
-                    <enum>Qt::Horizontal</enum>
-                   </property>
-                   <property name="sizeHint">
-                    <size>
-                     <width>10</width>
-                     <height>10</height>
-                    </size>
-                   </property>
-                  </spacer>
-                 </item>
-                 <item>
-                  <widget class="QLabel" name="dmdStateLabel">
-                   <property name="text">
-                    <string>● 未连接</string>
-                   </property>
-                  </widget>
-                 </item>
-                </layout>
-               </item>
-               <item>
-                <layout class="QHBoxLayout" name="dmdGeometryLayout">
-                 <property name="spacing">
-                  <number>8</number>
-                 </property>
-                 <property name="leftMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="rightMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="topMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="bottomMargin">
-                  <number>0</number>
-                 </property>
-                 <item>
-                  <widget class="QLabel" name="dmdPanelInfoLabel">
-                   <property name="text">
-                    <string>面板 1920 × 1080</string>
-                   </property>
-                  </widget>
-                 </item>
-                 <item>
-                  <spacer name="dmdGeometryLayoutSpacer">
-                   <property name="orientation">
-                    <enum>Qt::Horizontal</enum>
-                   </property>
-                   <property name="sizeHint">
-                    <size>
-                     <width>10</width>
-                     <height>10</height>
-                    </size>
-                   </property>
-                  </spacer>
-                 </item>
-                 <item>
-                  <widget class="QLabel" name="dmdActiveAreaLabel">
-                   <property name="text">
-                    <string>有效区：等待载入</string>
-                   </property>
-                  </widget>
-                 </item>
-                </layout>
-               </item>
-               <item>
-                <layout class="QHBoxLayout" name="dmdBodyLayout" stretch="1,0">
-                 <property name="spacing">
-                  <number>12</number>
-                 </property>
-                 <property name="leftMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="rightMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="topMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="bottomMargin">
-                  <number>0</number>
-                 </property>
                  <item>
                   <widget class="QLabel" name="dmdPreviewLabel">
                    <property name="text">
@@ -2756,282 +2570,240 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
 
 连接设备或选择输入文件后预览</string>
                    </property>
-                   <property name="alignment">
-                    <set>Qt::AlignCenter</set>
-                   </property>
-                   <property name="scaledContents">
-                    <bool>false</bool>
-                   </property>
+                   <property name="alignment"><set>Qt::AlignCenter</set></property>
+                   <property name="scaledContents"><bool>false</bool></property>
                    <property name="sizePolicy">
                     <sizepolicy hsizetype="Ignored" vsizetype="Ignored">
                      <horstretch>0</horstretch>
                      <verstretch>1</verstretch>
                     </sizepolicy>
                    </property>
+                   <property name="toolTip"><string>保持图像宽高比。有效区域预览不会缩放或移动实际硬件上的输入像素。</string></property>
                    <property name="minimumSize">
                     <size>
                      <width>168</width>
-                     <height>256</height>
+                     <height>100</height>
                     </size>
-                   </property>
-                   <property name="toolTip">
-                    <string>保持图像宽高比。有效区域预览不会缩放或移动实际硬件上的输入像素。</string>
                    </property>
                   </widget>
                  </item>
                  <item>
+                  <layout class="QVBoxLayout" name="dmdInfoLayout" stretch="1,1">
+                   <property name="spacing"><number>4</number></property>
+                   <item>
+                    <widget class="QLabel" name="dmdFrameInfoLabel">
+                     <property name="text"><string>文件：等待载入</string></property>
+                     <property name="textFormat"><enum>Qt::PlainText</enum></property>
+                     <property name="sizePolicy">
+                      <sizepolicy hsizetype="Ignored" vsizetype="Fixed">
+                       <horstretch>0</horstretch>
+                       <verstretch>0</verstretch>
+                      </sizepolicy>
+                     </property>
+                     <property name="minimumSize">
+                      <size>
+                       <width>0</width>
+                       <height>16</height>
+                      </size>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <layout class="QHBoxLayout" name="dmdGeometryLayout" stretch="47,53">
+                     <property name="spacing"><number>10</number></property>
+                     <item>
+                      <widget class="QLabel" name="dmdPanelInfoLabel">
+                       <property name="sizePolicy"><sizepolicy hsizetype="Ignored" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
+                       <property name="text"><string>面板 1920 × 1080</string></property>
+                      </widget>
+                     </item>
+                     <item>
+                      <widget class="QLabel" name="dmdActiveAreaLabel">
+                       <property name="sizePolicy"><sizepolicy hsizetype="Ignored" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
+                       <property name="alignment"><set>Qt::AlignRight|Qt::AlignVCenter</set></property>
+                       <property name="text"><string>有效区：等待载入</string></property>
+                      </widget>
+                     </item>
+                    </layout>
+                   </item>
+                  </layout>
+                 </item>
+                </layout>
+               </item>
+               <item>
+                <layout class="QVBoxLayout" name="dmdSidebarLayout">
+                 <property name="spacing"><number>2</number></property>
+                 <item alignment="Qt::AlignVCenter">
                   <widget class="QWidget" name="dmdControlsWidget">
                    <property name="minimumSize">
                     <size>
-                     <width>196</width>
+                     <width>188</width>
                      <height>0</height>
                     </size>
                    </property>
                    <property name="maximumSize">
                     <size>
-                     <width>196</width>
-                     <height>16777215</height>
+                     <width>188</width>
+                     <height>296</height>
                     </size>
                    </property>
                    <layout class="QVBoxLayout" name="dmdControlsLayout">
-                    <property name="spacing">
-                     <number>6</number>
-                    </property>
-                    <property name="leftMargin">
-                     <number>0</number>
-                    </property>
-                    <property name="rightMargin">
-                     <number>0</number>
-                    </property>
-                    <property name="topMargin">
-                     <number>0</number>
-                    </property>
-                    <property name="bottomMargin">
-                     <number>0</number>
-                    </property>
+                    <property name="leftMargin"><number>0</number></property>
+                    <property name="topMargin"><number>0</number></property>
+                    <property name="rightMargin"><number>0</number></property>
+                    <property name="bottomMargin"><number>0</number></property>
+                    <property name="spacing"><number>6</number></property>
                     <item>
                      <layout class="QHBoxLayout" name="dmdInputActionsLayout">
-                      <item><widget class="QPushButton" name="dmdImportImagesButton">
-                       <property name="text"><string>导入图像…</string></property>
-                       <property name="toolTip"><string>连接后可更换图像或目录，成功后立即显示第一张。双 SLM 联动时一起选择两路输入。</string></property>
-                      </widget></item>
-                      <item><widget class="QPushButton" name="dmdTestPatternButton">
-                       <property name="text"><string>测试图案…</string></property>
-                       <property name="toolTip"><string>手动显示全黑、全白或棋盘格；不触发采集，不替换输入序列。F4321 请使用图像上传流程。</string></property>
-                      </widget></item>
+                      <property name="spacing"><number>3</number></property>
+                      <item>
+                       <widget class="QPushButton" name="dmdImportImagesButton">
+                        <property name="text"><string>导入图像…</string></property>
+                        <property name="toolTip"><string>连接后可更换图像或目录，成功后立即显示第一张。双 SLM 联动时一起选择两路输入。</string></property>
+                       </widget>
+                      </item>
+                      <item>
+                       <widget class="QPushButton" name="dmdTestPatternButton">
+                        <property name="text"><string>测试图案…</string></property>
+                        <property name="toolTip"><string>手动显示全黑、全白或棋盘格；不触发采集，不替换输入序列。F4321 请使用图像上传流程。</string></property>
+                       </widget>
+                      </item>
+                      <item>
+                       <widget class="QPushButton" name="dmdUploadButton">
+                        <property name="maximumSize"><size><width>62</width><height>16777215</height></size></property>
+                        <property name="text"><string>重新上传</string></property>
+                        <property name="enabled"><bool>false</bool></property>
+                        <property name="toolTip"><string>将当前输入序列重新转换并上传到 F4321 DMD 控制器。</string></property>
+                       </widget>
+                      </item>
+                      <item>
+                       <widget class="QLabel" name="dmdDeviceInfoLabel">
+                        <property name="text"><string>SDK 状态：未连接</string></property>
+                        <property name="styleSheet"><string>color: #687b92; font-size: 11px; font-weight: normal;</string></property>
+                        <property name="wordWrap"><bool>false</bool></property>
+                        <property name="sizePolicy">
+                         <sizepolicy hsizetype="Ignored" vsizetype="Fixed">
+                          <horstretch>0</horstretch>
+                          <verstretch>0</verstretch>
+                         </sizepolicy>
+                        </property>
+                       </widget>
+                      </item>
                      </layout>
                     </item>
                     <item>
-                     <widget class="QComboBox" name="dmdPreviewModeComboBox">
+                     <layout class="QHBoxLayout" name="dmdViewLayout">
+                      <property name="spacing"><number>3</number></property>
                       <item>
-                       <property name="text">
-                        <string>有效区域</string>
-                       </property>
+                       <widget class="QComboBox" name="dmdPreviewModeComboBox">
+                        <item>
+                         <property name="text"><string>有效区域</string></property>
+                        </item>
+                        <item>
+                         <property name="text"><string>完整面板</string></property>
+                        </item>
+                        <property name="toolTip"><string>有效区域放大查看输入图案；完整面板查看1920×1080面板中的位置及偏移。</string></property>
+                       </widget>
                       </item>
                       <item>
-                       <property name="text">
-                        <string>完整面板</string>
-                       </property>
+                       <widget class="QComboBox" name="dmdZoomComboBox">
+                        <item>
+                         <property name="text"><string>适应窗口</string></property>
+                        </item>
+                        <item>
+                         <property name="text"><string>1:1 像素</string></property>
+                        </item>
+                       </widget>
                       </item>
-                      <property name="toolTip">
-                       <string>有效区域放大查看输入图案；完整面板查看1920×1080面板中的位置及偏移。</string>
-                      </property>
-                     </widget>
+                     </layout>
                     </item>
                     <item>
-                     <widget class="QComboBox" name="dmdZoomComboBox">
-                      <item>
-                       <property name="text">
-                        <string>适应窗口</string>
-                       </property>
-                      </item>
-                      <item>
-                       <property name="text">
-                        <string>1:1 像素</string>
-                       </property>
-                      </item>
-                     </widget>
-                    </item>
-                    <item>
-                     <layout class="QHBoxLayout" name="dmdRotationLayout">
-                      <property name="spacing">
-                       <number>6</number>
-                      </property>
+                     <layout class="QHBoxLayout" name="dmdRotationLayout" stretch="0,1,0,0">
+                      <property name="spacing"><number>2</number></property>
                       <item>
                        <widget class="QLabel" name="dmdRotationLabel">
-                        <property name="text">
-                         <string>旋转角度</string>
-                        </property>
-                        <property name="buddy">
-                         <cstring>dmdRotationSpinBox</cstring>
-                        </property>
+                        <property name="buddy"><cstring>dmdRotationSpinBox</cstring></property>
+                        <property name="text"><string>旋转</string></property>
                        </widget>
                       </item>
                       <item>
                        <widget class="QDoubleSpinBox" name="dmdRotationSpinBox">
-                        <property name="toolTip">
-                         <string>支持任意角度，例如 45°；正值顺时针，负值逆时针。先翻转再旋转，保留完整图像。暂停播放或停止录像后可调整。</string>
-                        </property>
-                        <property name="decimals">
-                         <number>1</number>
-                        </property>
-                        <property name="minimum">
-                         <double>-180.0</double>
-                        </property>
-                        <property name="maximum">
-                         <double>180.0</double>
-                        </property>
-                        <property name="singleStep">
-                         <double>1.0</double>
-                        </property>
-                        <property name="value">
-                         <double>0.0</double>
-                        </property>
-                        <property name="suffix">
-                         <string> °</string>
-                        </property>
-                        <property name="keyboardTracking">
-                         <bool>false</bool>
-                        </property>
+                        <property name="toolTip"><string>支持任意角度，例如 45°；正值顺时针，负值逆时针。先翻转再旋转，保留完整图像。暂停播放或停止录像后可调整。</string></property>
+                        <property name="decimals"><number>1</number></property>
+                        <property name="minimum"><double>-180.0</double></property>
+                        <property name="maximum"><double>180.0</double></property>
+                        <property name="singleStep"><double>1.0</double></property>
+                        <property name="value"><double>0.0</double></property>
+                        <property name="suffix"><string> °</string></property>
+                        <property name="keyboardTracking"><bool>false</bool></property>
                        </widget>
                       </item>
-                     </layout>
-                    </item>
-                    <item>
-                     <layout class="QHBoxLayout" name="dmdFlipLayout">
-                      <property name="spacing">
-                       <number>6</number>
-                      </property>
                       <item>
                        <widget class="QCheckBox" name="dmdHorizontalFlipCheckBox">
-                        <property name="text">
-                         <string>水平翻转</string>
-                        </property>
-                        <property name="toolTip">
-                         <string>先将原始图像左右镜像，再执行旋转。修改后应用到实际输出；CCD 同时影响预览、保存和录像。</string>
-                        </property>
-                        <property name="checked">
-                         <bool>false</bool>
-                        </property>
+                        <property name="checked"><bool>false</bool></property>
+                        <property name="text"><string>横翻</string></property>
+                        <property name="toolTip"><string>水平翻转</string></property>
+                        <property name="accessibleName"><string>水平翻转</string></property>
                        </widget>
                       </item>
                       <item>
                        <widget class="QCheckBox" name="dmdVerticalFlipCheckBox">
-                        <property name="text">
-                         <string>垂直翻转</string>
-                        </property>
-                        <property name="toolTip">
-                         <string>先将原始图像上下镜像，再执行旋转。修改后应用到实际输出；CCD 同时影响预览、保存和录像。</string>
-                        </property>
-                        <property name="checked">
-                         <bool>false</bool>
-                        </property>
+                        <property name="checked"><bool>false</bool></property>
+                        <property name="text"><string>竖翻</string></property>
+                        <property name="toolTip"><string>垂直翻转</string></property>
+                        <property name="accessibleName"><string>垂直翻转</string></property>
                        </widget>
                       </item>
                      </layout>
                     </item>
                     <item>
                      <layout class="QHBoxLayout" name="dmdOffsetLayout" stretch="0,1,0,1">
-                      <property name="spacing">
-                       <number>3</number>
-                      </property>
-                      <property name="leftMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="rightMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="topMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="bottomMargin">
-                       <number>0</number>
-                      </property>
+                      <property name="spacing"><number>3</number></property>
                       <item>
                        <widget class="QLabel" name="dmdOffsetXLabel">
-                        <property name="text">
-                         <string>X</string>
-                        </property>
+                        <property name="text"><string>X</string></property>
                        </widget>
                       </item>
                       <item>
                        <widget class="QSpinBox" name="dmdOffsetXSpinBox">
-                        <property name="minimum">
-                         <number>-1920</number>
-                        </property>
-                        <property name="maximum">
-                         <number>1920</number>
-                        </property>
-                        <property name="value">
-                         <number>0</number>
-                        </property>
-                        <property name="suffix">
-                         <string> px</string>
-                        </property>
+                        <property name="minimum"><number>-1920</number></property>
+                        <property name="maximum"><number>1920</number></property>
+                        <property name="value"><number>0</number></property>
+                        <property name="suffix"><string> px</string></property>
                        </widget>
                       </item>
                       <item>
                        <widget class="QLabel" name="dmdOffsetYLabel">
-                        <property name="text">
-                         <string>Y</string>
-                        </property>
+                        <property name="text"><string>Y</string></property>
                        </widget>
                       </item>
                       <item>
                        <widget class="QSpinBox" name="dmdOffsetYSpinBox">
-                        <property name="minimum">
-                         <number>-1080</number>
-                        </property>
-                        <property name="maximum">
-                         <number>1080</number>
-                        </property>
-                        <property name="value">
-                         <number>0</number>
-                        </property>
-                        <property name="suffix">
-                         <string> px</string>
-                        </property>
+                        <property name="minimum"><number>-1080</number></property>
+                        <property name="maximum"><number>1080</number></property>
+                        <property name="value"><number>0</number></property>
+                        <property name="suffix"><string> px</string></property>
                        </widget>
                       </item>
                      </layout>
                     </item>
                     <item>
-                     <layout class="QHBoxLayout" name="dmdNavigationLayout">
-                      <property name="spacing">
-                       <number>4</number>
-                      </property>
-                      <property name="leftMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="rightMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="topMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="bottomMargin">
-                       <number>0</number>
-                      </property>
+                     <layout class="QHBoxLayout" name="dmdNavigationLayout" stretch="1,2,0,1">
+                      <property name="spacing"><number>3</number></property>
                       <item>
                        <widget class="QPushButton" name="dmdPreviousButton">
-                        <property name="enabled">
-                         <bool>false</bool>
-                        </property>
-                        <property name="text">
-                         <string>‹</string>
-                        </property>
-                        <property name="toolTip">
-                         <string>上一帧</string>
-                        </property>
+                        <property name="enabled"><bool>false</bool></property>
+                        <property name="text"><string>‹</string></property>
+                        <property name="toolTip"><string>上一帧</string></property>
                         <property name="minimumSize">
                          <size>
-                          <width>28</width>
+                          <width>23</width>
                           <height>0</height>
                          </size>
                         </property>
                         <property name="maximumSize">
                          <size>
-                          <width>28</width>
+                          <width>48</width>
                           <height>16777215</height>
                          </size>
                         </property>
@@ -3039,15 +2811,9 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                       </item>
                       <item>
                        <widget class="QSpinBox" name="dmdFrameSpinBox">
-                        <property name="minimum">
-                         <number>1</number>
-                        </property>
-                        <property name="maximum">
-                         <number>999999</number>
-                        </property>
-                        <property name="value">
-                         <number>1</number>
-                        </property>
+                        <property name="minimum"><number>1</number></property>
+                        <property name="maximum"><number>999999</number></property>
+                        <property name="value"><number>1</number></property>
                         <property name="minimumSize">
                          <size>
                           <width>60</width>
@@ -3056,7 +2822,7 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                         </property>
                         <property name="maximumSize">
                          <size>
-                          <width>60</width>
+                          <width>82</width>
                           <height>16777215</height>
                          </size>
                         </property>
@@ -3064,9 +2830,7 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                       </item>
                       <item>
                        <widget class="QLabel" name="dmdTotalFramesLabel">
-                        <property name="text">
-                         <string>/ —</string>
-                        </property>
+                        <property name="text"><string>/ —</string></property>
                         <property name="minimumSize">
                          <size>
                           <width>32</width>
@@ -3075,7 +2839,7 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                         </property>
                         <property name="maximumSize">
                          <size>
-                          <width>32</width>
+                          <width>60</width>
                           <height>16777215</height>
                          </size>
                         </property>
@@ -3083,24 +2847,18 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                       </item>
                       <item>
                        <widget class="QPushButton" name="dmdNextButton">
-                        <property name="enabled">
-                         <bool>false</bool>
-                        </property>
-                        <property name="text">
-                         <string>›</string>
-                        </property>
-                        <property name="toolTip">
-                         <string>下一帧</string>
-                        </property>
+                        <property name="enabled"><bool>false</bool></property>
+                        <property name="text"><string>›</string></property>
+                        <property name="toolTip"><string>下一帧</string></property>
                         <property name="minimumSize">
                          <size>
-                          <width>28</width>
+                          <width>23</width>
                           <height>0</height>
                          </size>
                         </property>
                         <property name="maximumSize">
                          <size>
-                          <width>28</width>
+                          <width>48</width>
                           <height>16777215</height>
                          </size>
                         </property>
@@ -3110,310 +2868,79 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                     </item>
                     <item>
                      <layout class="QHBoxLayout" name="dmdPlayActionsLayout">
-                      <property name="spacing">
-                       <number>6</number>
-                      </property>
-                      <property name="leftMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="rightMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="topMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="bottomMargin">
-                       <number>0</number>
-                      </property>
+                      <property name="spacing"><number>3</number></property>
                       <item>
                        <widget class="QPushButton" name="dmdPlayButton">
-                        <property name="text">
-                         <string>播放</string>
-                        </property>
-                        <property name="enabled">
-                         <bool>false</bool>
-                        </property>
+                        <property name="text"><string>播放</string></property>
+                        <property name="enabled"><bool>false</bool></property>
                        </widget>
                       </item>
                       <item>
                        <widget class="QPushButton" name="dmdPauseButton">
-                        <property name="text">
-                         <string>暂停</string>
-                        </property>
-                        <property name="enabled">
-                         <bool>false</bool>
-                        </property>
+                        <property name="text"><string>暂停</string></property>
+                        <property name="enabled"><bool>false</bool></property>
                        </widget>
                       </item>
                      </layout>
                     </item>
                     <item>
-                     <layout class="QHBoxLayout" name="dmdTimingLayout">
-                      <property name="spacing">
-                       <number>6</number>
-                      </property>
-                      <property name="leftMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="rightMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="topMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="bottomMargin">
-                       <number>0</number>
-                      </property>
+                     <layout class="QHBoxLayout" name="dmdIntervalLayout" stretch="0,1">
                       <item>
                        <widget class="QLabel" name="dmdIntervalLabel">
-                        <property name="text">
-                         <string>间隔</string>
-                        </property>
+                        <property name="text"><string>播放间隔</string></property>
                        </widget>
                       </item>
                       <item>
                        <widget class="QDoubleSpinBox" name="dmdIntervalSpinBox">
-                        <property name="decimals">
-                         <number>2</number>
-                        </property>
-                        <property name="minimum">
-                         <double>0.01</double>
-                        </property>
-                        <property name="maximum">
-                         <double>3600</double>
-                        </property>
-                        <property name="value">
-                         <double>2</double>
-                        </property>
-                        <property name="suffix">
-                         <string> s</string>
-                        </property>
+                        <property name="decimals"><number>2</number></property>
+                        <property name="minimum"><double>0.01</double></property>
+                        <property name="maximum"><double>3600</double></property>
+                        <property name="value"><double>2</double></property>
+                        <property name="suffix"><string> s</string></property>
                        </widget>
                       </item>
                      </layout>
-                    </item>
-                    <item>
-                     <widget class="QPushButton" name="dmdUploadButton">
-                      <property name="text">
-                       <string>重新上传</string>
-                      </property>
-                      <property name="enabled">
-                       <bool>false</bool>
-                      </property>
-                      <property name="toolTip">
-                       <string>将当前输入序列重新转换并上传到 F4321 DMD 控制器。</string>
-                      </property>
-                     </widget>
-                    </item>
-                    <item>
-                     <widget class="QLabel" name="dmdDeviceInfoLabel">
-                      <property name="text">
-                       <string>SDK 状态：未连接</string>
-                      </property>
-                      <property name="wordWrap">
-                       <bool>true</bool>
-                      </property>
-                      <property name="styleSheet">
-                       <string>color: #687b92; font-size: 11px; font-weight: normal;</string>
-                      </property>
-                     </widget>
-                    </item>
-                    <item>
-                     <spacer name="dmdControlsLayoutSpacer">
-                      <property name="orientation">
-                       <enum>Qt::Vertical</enum>
-                      </property>
-                      <property name="sizeHint">
-                       <size>
-                        <width>10</width>
-                        <height>10</height>
-                       </size>
-                      </property>
-                     </spacer>
-                    </item>
-                    <item>
-                     <widget class="QLabel" name="dmdOutputHintLabel">
-                      <property name="text">
-                       <string>原始像素 · 居中输出</string>
-                      </property>
-                     </widget>
                     </item>
                    </layout>
                   </widget>
                  </item>
                 </layout>
                </item>
-               <item>
-                <widget class="QLabel" name="dmdFrameInfoLabel">
-                 <property name="text">
-                  <string>文件：等待载入</string>
-                 </property>
-                 <property name="textFormat">
-                  <enum>Qt::PlainText</enum>
-                 </property>
-                 <property name="sizePolicy">
-                  <sizepolicy hsizetype="Ignored" vsizetype="Fixed">
-                   <horstretch>0</horstretch>
-                   <verstretch>0</verstretch>
-                  </sizepolicy>
-                 </property>
-                 <property name="minimumSize">
-                  <size>
-                   <width>0</width>
-                   <height>16</height>
-                  </size>
-                 </property>
-                </widget>
-               </item>
               </layout>
              </widget>
             </item>
             <item row="0" column="1">
              <widget class="QFrame" name="slm1PreviewCard">
-              <layout class="QVBoxLayout" name="slm1PreviewLayout">
-               <property name="spacing">
-                <number>7</number>
-               </property>
-               <property name="leftMargin">
-                <number>12</number>
-               </property>
-               <property name="rightMargin">
-                <number>12</number>
-               </property>
-               <property name="topMargin">
-                <number>12</number>
-               </property>
-               <property name="bottomMargin">
-                <number>12</number>
-               </property>
+              <layout class="QHBoxLayout" name="slm1PreviewLayout" stretch="1,0">
+               <property name="leftMargin"><number>4</number></property>
+               <property name="topMargin"><number>4</number></property>
+               <property name="rightMargin"><number>5</number></property>
+               <property name="bottomMargin"><number>4</number></property>
+               <property name="spacing"><number>6</number></property>
                <item>
-                <layout class="QHBoxLayout" name="slm1HeaderLayout">
-                 <property name="spacing">
-                  <number>8</number>
-                 </property>
-                 <property name="leftMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="rightMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="topMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="bottomMargin">
-                  <number>0</number>
-                 </property>
+                <layout class="QVBoxLayout" name="slm1ImageLayout">
+                 <property name="spacing"><number>3</number></property>
                  <item>
-                  <widget class="QLabel" name="slm1BadgeLabel">
-                   <property name="text">
-                    <string>02</string>
-                   </property>
-                   <property name="minimumSize">
-                    <size>
-                     <width>26</width>
-                     <height>0</height>
-                    </size>
-                   </property>
-                   <property name="maximumSize">
-                    <size>
-                     <width>26</width>
-                     <height>16777215</height>
-                    </size>
-                   </property>
-                  </widget>
+                  <layout class="QHBoxLayout" name="slm1HeaderLayout" stretch="1,0">
+                   <property name="spacing"><number>3</number></property>
+                   <item>
+                    <widget class="QLabel" name="slm1TitleLabel">
+                     <property name="text"><string>SLM1 · MagicHolo</string></property>
+                     <property name="sizePolicy">
+                      <sizepolicy hsizetype="Ignored" vsizetype="Fixed">
+                       <horstretch>0</horstretch>
+                       <verstretch>0</verstretch>
+                      </sizepolicy>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QLabel" name="slm1StateLabel">
+                     <property name="text"><string>● 未连接</string></property>
+                    </widget>
+                   </item>
+                  </layout>
                  </item>
-                 <item>
-                  <widget class="QLabel" name="slm1TitleLabel">
-                   <property name="text">
-                    <string>SLM1 · MagicHolo</string>
-                   </property>
-                  </widget>
-                 </item>
-                 <item>
-                  <spacer name="slm1HeaderLayoutSpacer">
-                   <property name="orientation">
-                    <enum>Qt::Horizontal</enum>
-                   </property>
-                   <property name="sizeHint">
-                    <size>
-                     <width>10</width>
-                     <height>10</height>
-                    </size>
-                   </property>
-                  </spacer>
-                 </item>
-                 <item>
-                  <widget class="QLabel" name="slm1StateLabel">
-                   <property name="text">
-                    <string>● 未连接</string>
-                   </property>
-                  </widget>
-                 </item>
-                </layout>
-               </item>
-               <item>
-                <layout class="QHBoxLayout" name="slm1GeometryLayout">
-                 <property name="spacing">
-                  <number>8</number>
-                 </property>
-                 <property name="leftMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="rightMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="topMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="bottomMargin">
-                  <number>0</number>
-                 </property>
-                 <item>
-                  <widget class="QLabel" name="slm1PanelInfoLabel">
-                   <property name="text">
-                    <string>面板 1920 × 1080</string>
-                   </property>
-                  </widget>
-                 </item>
-                 <item>
-                  <spacer name="slm1GeometryLayoutSpacer">
-                   <property name="orientation">
-                    <enum>Qt::Horizontal</enum>
-                   </property>
-                   <property name="sizeHint">
-                    <size>
-                     <width>10</width>
-                     <height>10</height>
-                    </size>
-                   </property>
-                  </spacer>
-                 </item>
-                 <item>
-                  <widget class="QLabel" name="slm1ActiveAreaLabel">
-                   <property name="text">
-                    <string>有效区：等待载入</string>
-                   </property>
-                  </widget>
-                 </item>
-                </layout>
-               </item>
-               <item>
-                <layout class="QHBoxLayout" name="slm1BodyLayout" stretch="1,0">
-                 <property name="spacing">
-                  <number>12</number>
-                 </property>
-                 <property name="leftMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="rightMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="topMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="bottomMargin">
-                  <number>0</number>
-                 </property>
                  <item>
                   <widget class="QLabel" name="slm1PreviewLabel">
                    <property name="text">
@@ -3421,217 +2948,219 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
 
 连接设备或选择输入文件后预览</string>
                    </property>
-                   <property name="alignment">
-                    <set>Qt::AlignCenter</set>
-                   </property>
-                   <property name="scaledContents">
-                    <bool>false</bool>
-                   </property>
+                   <property name="alignment"><set>Qt::AlignCenter</set></property>
+                   <property name="scaledContents"><bool>false</bool></property>
                    <property name="sizePolicy">
                     <sizepolicy hsizetype="Ignored" vsizetype="Ignored">
                      <horstretch>0</horstretch>
                      <verstretch>1</verstretch>
                     </sizepolicy>
                    </property>
+                   <property name="toolTip"><string>保持图像宽高比。有效区域预览不会缩放或移动实际硬件上的输入像素。</string></property>
                    <property name="minimumSize">
                     <size>
                      <width>168</width>
-                     <height>256</height>
+                     <height>100</height>
                     </size>
-                   </property>
-                   <property name="toolTip">
-                    <string>保持图像宽高比。有效区域预览不会缩放或移动实际硬件上的输入像素。</string>
                    </property>
                   </widget>
                  </item>
                  <item>
+                  <layout class="QVBoxLayout" name="slm1InfoLayout" stretch="1,1">
+                   <property name="spacing"><number>4</number></property>
+                   <item>
+                    <widget class="QLabel" name="slm1FrameInfoLabel">
+                     <property name="text"><string>文件：等待载入</string></property>
+                     <property name="textFormat"><enum>Qt::PlainText</enum></property>
+                     <property name="sizePolicy">
+                      <sizepolicy hsizetype="Ignored" vsizetype="Fixed">
+                       <horstretch>0</horstretch>
+                       <verstretch>0</verstretch>
+                      </sizepolicy>
+                     </property>
+                     <property name="minimumSize">
+                      <size>
+                       <width>0</width>
+                       <height>16</height>
+                      </size>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <layout class="QHBoxLayout" name="slm1GeometryLayout" stretch="47,53">
+                     <property name="spacing"><number>10</number></property>
+                     <item>
+                      <widget class="QLabel" name="slm1PanelInfoLabel">
+                       <property name="sizePolicy"><sizepolicy hsizetype="Ignored" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
+                       <property name="text"><string>面板 1920 × 1080</string></property>
+                      </widget>
+                     </item>
+                     <item>
+                      <widget class="QLabel" name="slm1ActiveAreaLabel">
+                       <property name="sizePolicy"><sizepolicy hsizetype="Ignored" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
+                       <property name="alignment"><set>Qt::AlignRight|Qt::AlignVCenter</set></property>
+                       <property name="text"><string>有效区：等待载入</string></property>
+                      </widget>
+                     </item>
+                    </layout>
+                   </item>
+                  </layout>
+                 </item>
+                </layout>
+               </item>
+               <item>
+                <layout class="QVBoxLayout" name="slm1SidebarLayout">
+                 <property name="spacing"><number>2</number></property>
+                 <item alignment="Qt::AlignVCenter">
                   <widget class="QWidget" name="slm1ControlsWidget">
                    <property name="minimumSize">
                     <size>
-                     <width>196</width>
+                     <width>188</width>
                      <height>0</height>
                     </size>
                    </property>
                    <property name="maximumSize">
                     <size>
-                     <width>196</width>
-                     <height>16777215</height>
+                     <width>188</width>
+                     <height>296</height>
                     </size>
                    </property>
                    <layout class="QVBoxLayout" name="slm1ControlsLayout">
-                    <property name="spacing">
-                     <number>6</number>
-                    </property>
-                    <property name="leftMargin">
-                     <number>0</number>
-                    </property>
-                    <property name="rightMargin">
-                     <number>0</number>
-                    </property>
-                    <property name="topMargin">
-                     <number>0</number>
-                    </property>
-                    <property name="bottomMargin">
-                     <number>0</number>
-                    </property>
+                    <property name="leftMargin"><number>0</number></property>
+                    <property name="topMargin"><number>0</number></property>
+                    <property name="rightMargin"><number>0</number></property>
+                    <property name="bottomMargin"><number>0</number></property>
+                    <property name="spacing"><number>6</number></property>
                     <item>
                      <layout class="QHBoxLayout" name="slm1InputActionsLayout">
-                      <item><widget class="QPushButton" name="slm1ImportImagesButton">
-                       <property name="text"><string>导入图像…</string></property>
-                       <property name="toolTip"><string>连接后可更换图像或目录，成功后立即显示第一张。双 SLM 联动时一起选择两路输入。</string></property>
-                      </widget></item>
-                      <item><widget class="QPushButton" name="slm1TestPatternButton">
-                       <property name="text"><string>测试图案…</string></property>
-                       <property name="toolTip"><string>手动显示全黑、全白或棋盘格；不触发采集，不替换输入序列。F4321 请使用图像上传流程。</string></property>
-                      </widget></item>
+                      <property name="spacing"><number>3</number></property>
+                      <item>
+                       <widget class="QPushButton" name="slm1ImportImagesButton">
+                        <property name="text"><string>导入图像…</string></property>
+                        <property name="toolTip"><string>连接后可更换图像或目录，成功后立即显示第一张。双 SLM 联动时一起选择两路输入。</string></property>
+                       </widget>
+                      </item>
+                      <item>
+                       <widget class="QPushButton" name="slm1TestPatternButton">
+                        <property name="text"><string>测试图案…</string></property>
+                        <property name="toolTip"><string>手动显示全黑、全白或棋盘格；不触发采集，不替换输入序列。F4321 请使用图像上传流程。</string></property>
+                       </widget>
+                      </item>
                      </layout>
                     </item>
                     <item>
-                     <widget class="QComboBox" name="slm1PreviewModeComboBox">
+                     <layout class="QHBoxLayout" name="slm1ViewLayout">
+                      <property name="spacing"><number>3</number></property>
                       <item>
-                       <property name="text">
-                        <string>有效区域</string>
-                       </property>
+                       <widget class="QComboBox" name="slm1PreviewModeComboBox">
+                        <item>
+                         <property name="text"><string>有效区域</string></property>
+                        </item>
+                        <item>
+                         <property name="text"><string>完整面板</string></property>
+                        </item>
+                        <property name="toolTip"><string>有效区域放大查看输入图案；完整面板查看1920×1080面板中的位置及偏移。</string></property>
+                       </widget>
                       </item>
                       <item>
-                       <property name="text">
-                        <string>完整面板</string>
-                       </property>
+                       <widget class="QComboBox" name="slm1ZoomComboBox">
+                        <item>
+                         <property name="text"><string>适应窗口</string></property>
+                        </item>
+                        <item>
+                         <property name="text"><string>1:1 像素</string></property>
+                        </item>
+                       </widget>
                       </item>
-                      <property name="toolTip">
-                       <string>有效区域放大查看输入图案；完整面板查看1920×1080面板中的位置及偏移。</string>
-                      </property>
-                     </widget>
+                     </layout>
                     </item>
                     <item>
-                     <widget class="QComboBox" name="slm1ZoomComboBox">
-                      <item>
-                       <property name="text">
-                        <string>适应窗口</string>
-                       </property>
-                      </item>
-                      <item>
-                       <property name="text">
-                        <string>1:1 像素</string>
-                       </property>
-                      </item>
-                     </widget>
-                    </item>
-                    <item>
-                     <layout class="QHBoxLayout" name="slm1RotationLayout">
-                      <property name="spacing">
-                       <number>6</number>
-                      </property>
+                     <layout class="QHBoxLayout" name="slm1RotationLayout" stretch="0,1,0,0">
+                      <property name="spacing"><number>2</number></property>
                       <item>
                        <widget class="QLabel" name="slm1RotationLabel">
-                        <property name="text">
-                         <string>旋转角度</string>
-                        </property>
-                        <property name="buddy">
-                         <cstring>slm1RotationSpinBox</cstring>
-                        </property>
+                        <property name="buddy"><cstring>slm1RotationSpinBox</cstring></property>
+                        <property name="text"><string>旋转</string></property>
                        </widget>
                       </item>
                       <item>
                        <widget class="QDoubleSpinBox" name="slm1RotationSpinBox">
-                        <property name="toolTip">
-                         <string>支持任意角度，例如 45°；正值顺时针，负值逆时针。先翻转再旋转，保留完整图像。暂停播放或停止录像后可调整。</string>
-                        </property>
-                        <property name="decimals">
-                         <number>1</number>
-                        </property>
-                        <property name="minimum">
-                         <double>-180.0</double>
-                        </property>
-                        <property name="maximum">
-                         <double>180.0</double>
-                        </property>
-                        <property name="singleStep">
-                         <double>1.0</double>
-                        </property>
-                        <property name="value">
-                         <double>0.0</double>
-                        </property>
-                        <property name="suffix">
-                         <string> °</string>
-                        </property>
-                        <property name="keyboardTracking">
-                         <bool>false</bool>
-                        </property>
+                        <property name="toolTip"><string>支持任意角度，例如 45°；正值顺时针，负值逆时针。先翻转再旋转，保留完整图像。暂停播放或停止录像后可调整。</string></property>
+                        <property name="decimals"><number>1</number></property>
+                        <property name="minimum"><double>-180.0</double></property>
+                        <property name="maximum"><double>180.0</double></property>
+                        <property name="singleStep"><double>1.0</double></property>
+                        <property name="value"><double>0.0</double></property>
+                        <property name="suffix"><string> °</string></property>
+                        <property name="keyboardTracking"><bool>false</bool></property>
                        </widget>
                       </item>
-                     </layout>
-                    </item>
-                    <item>
-                     <layout class="QHBoxLayout" name="slm1FlipLayout">
-                      <property name="spacing">
-                       <number>6</number>
-                      </property>
                       <item>
                        <widget class="QCheckBox" name="slm1HorizontalFlipCheckBox">
-                        <property name="text">
-                         <string>水平翻转</string>
-                        </property>
-                        <property name="toolTip">
-                         <string>先将原始图像左右镜像，再执行旋转。修改后应用到实际输出；CCD 同时影响预览、保存和录像。</string>
-                        </property>
-                        <property name="checked">
-                         <bool>false</bool>
-                        </property>
+                        <property name="checked"><bool>false</bool></property>
+                        <property name="text"><string>横翻</string></property>
+                        <property name="toolTip"><string>水平翻转</string></property>
+                        <property name="accessibleName"><string>水平翻转</string></property>
                        </widget>
                       </item>
                       <item>
                        <widget class="QCheckBox" name="slm1VerticalFlipCheckBox">
-                        <property name="text">
-                         <string>垂直翻转</string>
-                        </property>
-                        <property name="toolTip">
-                         <string>先将原始图像上下镜像，再执行旋转。修改后应用到实际输出；CCD 同时影响预览、保存和录像。</string>
-                        </property>
-                        <property name="checked">
-                         <bool>false</bool>
-                        </property>
+                        <property name="checked"><bool>false</bool></property>
+                        <property name="text"><string>竖翻</string></property>
+                        <property name="toolTip"><string>垂直翻转</string></property>
+                        <property name="accessibleName"><string>垂直翻转</string></property>
                        </widget>
                       </item>
                      </layout>
                     </item>
                     <item>
-                     <layout class="QHBoxLayout" name="slm1NavigationLayout">
-                      <property name="spacing">
-                       <number>4</number>
-                      </property>
-                      <property name="leftMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="rightMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="topMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="bottomMargin">
-                       <number>0</number>
-                      </property>
+                     <layout class="QHBoxLayout" name="slm1OffsetLayout" stretch="0,1,0,1">
+                      <property name="spacing"><number>3</number></property>
+                      <item>
+                       <widget class="QLabel" name="slm1OffsetXLabel">
+                        <property name="text"><string>X</string></property>
+                       </widget>
+                      </item>
+                      <item>
+                       <widget class="QSpinBox" name="slm1OffsetXSpinBox">
+                        <property name="minimum"><number>-1920</number></property>
+                        <property name="maximum"><number>1920</number></property>
+                        <property name="value"><number>0</number></property>
+                        <property name="suffix"><string> px</string></property>
+                       </widget>
+                      </item>
+                      <item>
+                       <widget class="QLabel" name="slm1OffsetYLabel">
+                        <property name="text"><string>Y</string></property>
+                       </widget>
+                      </item>
+                      <item>
+                       <widget class="QSpinBox" name="slm1OffsetYSpinBox">
+                        <property name="minimum"><number>-1080</number></property>
+                        <property name="maximum"><number>1080</number></property>
+                        <property name="value"><number>0</number></property>
+                        <property name="suffix"><string> px</string></property>
+                       </widget>
+                      </item>
+                     </layout>
+                    </item>
+                    <item>
+                     <layout class="QHBoxLayout" name="slm1NavigationLayout" stretch="1,2,0,1">
+                      <property name="spacing"><number>3</number></property>
                       <item>
                        <widget class="QPushButton" name="slm1PreviousButton">
-                        <property name="enabled">
-                         <bool>false</bool>
-                        </property>
-                        <property name="text">
-                         <string>‹</string>
-                        </property>
-                        <property name="toolTip">
-                         <string>上一帧</string>
-                        </property>
+                        <property name="enabled"><bool>false</bool></property>
+                        <property name="text"><string>‹</string></property>
+                        <property name="toolTip"><string>上一帧</string></property>
                         <property name="minimumSize">
                          <size>
-                          <width>28</width>
+                          <width>23</width>
                           <height>0</height>
                          </size>
                         </property>
                         <property name="maximumSize">
                          <size>
-                          <width>28</width>
+                          <width>48</width>
                           <height>16777215</height>
                          </size>
                         </property>
@@ -3639,15 +3168,9 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                       </item>
                       <item>
                        <widget class="QSpinBox" name="slm1FrameSpinBox">
-                        <property name="minimum">
-                         <number>1</number>
-                        </property>
-                        <property name="maximum">
-                         <number>999999</number>
-                        </property>
-                        <property name="value">
-                         <number>1</number>
-                        </property>
+                        <property name="minimum"><number>1</number></property>
+                        <property name="maximum"><number>999999</number></property>
+                        <property name="value"><number>1</number></property>
                         <property name="minimumSize">
                          <size>
                           <width>60</width>
@@ -3656,7 +3179,7 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                         </property>
                         <property name="maximumSize">
                          <size>
-                          <width>60</width>
+                          <width>82</width>
                           <height>16777215</height>
                          </size>
                         </property>
@@ -3664,9 +3187,7 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                       </item>
                       <item>
                        <widget class="QLabel" name="slm1TotalFramesLabel">
-                        <property name="text">
-                         <string>/ —</string>
-                        </property>
+                        <property name="text"><string>/ —</string></property>
                         <property name="minimumSize">
                          <size>
                           <width>32</width>
@@ -3675,7 +3196,7 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                         </property>
                         <property name="maximumSize">
                          <size>
-                          <width>32</width>
+                          <width>60</width>
                           <height>16777215</height>
                          </size>
                         </property>
@@ -3683,24 +3204,18 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                       </item>
                       <item>
                        <widget class="QPushButton" name="slm1NextButton">
-                        <property name="enabled">
-                         <bool>false</bool>
-                        </property>
-                        <property name="text">
-                         <string>›</string>
-                        </property>
-                        <property name="toolTip">
-                         <string>下一帧</string>
-                        </property>
+                        <property name="enabled"><bool>false</bool></property>
+                        <property name="text"><string>›</string></property>
+                        <property name="toolTip"><string>下一帧</string></property>
                         <property name="minimumSize">
                          <size>
-                          <width>28</width>
+                          <width>23</width>
                           <height>0</height>
                          </size>
                         </property>
                         <property name="maximumSize">
                          <size>
-                          <width>28</width>
+                          <width>48</width>
                           <height>16777215</height>
                          </size>
                         </property>
@@ -3710,304 +3225,61 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                     </item>
                     <item>
                      <layout class="QHBoxLayout" name="slm1PlayActionsLayout">
-                      <property name="spacing">
-                       <number>6</number>
-                      </property>
-                      <property name="leftMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="rightMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="topMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="bottomMargin">
-                       <number>0</number>
-                      </property>
+                      <property name="spacing"><number>3</number></property>
                       <item>
                        <widget class="QPushButton" name="slm1PlayButton">
-                        <property name="text">
-                         <string>播放</string>
-                        </property>
-                        <property name="enabled">
-                         <bool>false</bool>
-                        </property>
+                        <property name="text"><string>播放</string></property>
+                        <property name="enabled"><bool>false</bool></property>
                        </widget>
                       </item>
                       <item>
                        <widget class="QPushButton" name="slm1PauseButton">
-                        <property name="text">
-                         <string>暂停</string>
-                        </property>
-                        <property name="enabled">
-                         <bool>false</bool>
-                        </property>
+                        <property name="text"><string>暂停</string></property>
+                        <property name="enabled"><bool>false</bool></property>
                        </widget>
                       </item>
                      </layout>
-                    </item>
-                    <item>
-                     <layout class="QHBoxLayout" name="slm1OffsetLayout" stretch="0,1,0,1">
-                      <property name="spacing">
-                       <number>3</number>
-                      </property>
-                      <property name="leftMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="rightMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="topMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="bottomMargin">
-                       <number>0</number>
-                      </property>
-                      <item>
-                       <widget class="QLabel" name="slm1OffsetXLabel">
-                        <property name="text">
-                         <string>X</string>
-                        </property>
-                       </widget>
-                      </item>
-                      <item>
-                       <widget class="QSpinBox" name="slm1OffsetXSpinBox">
-                        <property name="minimum">
-                         <number>-1920</number>
-                        </property>
-                        <property name="maximum">
-                         <number>1920</number>
-                        </property>
-                        <property name="value">
-                         <number>0</number>
-                        </property>
-                        <property name="suffix">
-                         <string> px</string>
-                        </property>
-                       </widget>
-                      </item>
-                      <item>
-                       <widget class="QLabel" name="slm1OffsetYLabel">
-                        <property name="text">
-                         <string>Y</string>
-                        </property>
-                       </widget>
-                      </item>
-                      <item>
-                       <widget class="QSpinBox" name="slm1OffsetYSpinBox">
-                        <property name="minimum">
-                         <number>-1080</number>
-                        </property>
-                        <property name="maximum">
-                         <number>1080</number>
-                        </property>
-                        <property name="value">
-                         <number>0</number>
-                        </property>
-                        <property name="suffix">
-                         <string> px</string>
-                        </property>
-                       </widget>
-                      </item>
-                     </layout>
-                    </item>
-                    <item>
-                     <widget class="QLabel" name="slm1OutputHintLabel">
-                      <property name="text">
-                       <string>偏移单位：面板像素</string>
-                      </property>
-                     </widget>
-                    </item>
-                    <item>
-                     <spacer name="slm1ControlsLayoutSpacer">
-                      <property name="orientation">
-                       <enum>Qt::Vertical</enum>
-                      </property>
-                      <property name="sizeHint">
-                       <size>
-                        <width>10</width>
-                        <height>10</height>
-                       </size>
-                      </property>
-                     </spacer>
                     </item>
                    </layout>
                   </widget>
                  </item>
                 </layout>
                </item>
-               <item>
-                <widget class="QLabel" name="slm1FrameInfoLabel">
-                 <property name="text">
-                  <string>文件：等待载入</string>
-                 </property>
-                 <property name="textFormat">
-                  <enum>Qt::PlainText</enum>
-                 </property>
-                 <property name="sizePolicy">
-                  <sizepolicy hsizetype="Ignored" vsizetype="Fixed">
-                   <horstretch>0</horstretch>
-                   <verstretch>0</verstretch>
-                  </sizepolicy>
-                 </property>
-                 <property name="minimumSize">
-                  <size>
-                   <width>0</width>
-                   <height>16</height>
-                  </size>
-                 </property>
-                </widget>
-               </item>
               </layout>
              </widget>
             </item>
             <item row="1" column="0">
              <widget class="QFrame" name="slm2PreviewCard">
-              <layout class="QVBoxLayout" name="slm2PreviewLayout">
-               <property name="spacing">
-                <number>7</number>
-               </property>
-               <property name="leftMargin">
-                <number>12</number>
-               </property>
-               <property name="rightMargin">
-                <number>12</number>
-               </property>
-               <property name="topMargin">
-                <number>12</number>
-               </property>
-               <property name="bottomMargin">
-                <number>12</number>
-               </property>
+              <layout class="QHBoxLayout" name="slm2PreviewLayout" stretch="1,0">
+               <property name="leftMargin"><number>4</number></property>
+               <property name="topMargin"><number>4</number></property>
+               <property name="rightMargin"><number>5</number></property>
+               <property name="bottomMargin"><number>4</number></property>
+               <property name="spacing"><number>6</number></property>
                <item>
-                <layout class="QHBoxLayout" name="slm2HeaderLayout">
-                 <property name="spacing">
-                  <number>8</number>
-                 </property>
-                 <property name="leftMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="rightMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="topMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="bottomMargin">
-                  <number>0</number>
-                 </property>
+                <layout class="QVBoxLayout" name="slm2ImageLayout">
+                 <property name="spacing"><number>3</number></property>
                  <item>
-                  <widget class="QLabel" name="slm2BadgeLabel">
-                   <property name="text">
-                    <string>03</string>
-                   </property>
-                   <property name="minimumSize">
-                    <size>
-                     <width>26</width>
-                     <height>0</height>
-                    </size>
-                   </property>
-                   <property name="maximumSize">
-                    <size>
-                     <width>26</width>
-                     <height>16777215</height>
-                    </size>
-                   </property>
-                  </widget>
+                  <layout class="QHBoxLayout" name="slm2HeaderLayout" stretch="1,0">
+                   <property name="spacing"><number>3</number></property>
+                   <item>
+                    <widget class="QLabel" name="slm2TitleLabel">
+                     <property name="text"><string>SLM2 · 中科微兴</string></property>
+                     <property name="sizePolicy">
+                      <sizepolicy hsizetype="Ignored" vsizetype="Fixed">
+                       <horstretch>0</horstretch>
+                       <verstretch>0</verstretch>
+                      </sizepolicy>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QLabel" name="slm2StateLabel">
+                     <property name="text"><string>● 未连接</string></property>
+                    </widget>
+                   </item>
+                  </layout>
                  </item>
-                 <item>
-                  <widget class="QLabel" name="slm2TitleLabel">
-                   <property name="text">
-                    <string>SLM2 · 中科微兴</string>
-                   </property>
-                  </widget>
-                 </item>
-                 <item>
-                  <spacer name="slm2HeaderLayoutSpacer">
-                   <property name="orientation">
-                    <enum>Qt::Horizontal</enum>
-                   </property>
-                   <property name="sizeHint">
-                    <size>
-                     <width>10</width>
-                     <height>10</height>
-                    </size>
-                   </property>
-                  </spacer>
-                 </item>
-                 <item>
-                  <widget class="QLabel" name="slm2StateLabel">
-                   <property name="text">
-                    <string>● 未连接</string>
-                   </property>
-                  </widget>
-                 </item>
-                </layout>
-               </item>
-               <item>
-                <layout class="QHBoxLayout" name="slm2GeometryLayout">
-                 <property name="spacing">
-                  <number>8</number>
-                 </property>
-                 <property name="leftMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="rightMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="topMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="bottomMargin">
-                  <number>0</number>
-                 </property>
-                 <item>
-                  <widget class="QLabel" name="slm2PanelInfoLabel">
-                   <property name="text">
-                    <string>面板 1920 × 1080</string>
-                   </property>
-                  </widget>
-                 </item>
-                 <item>
-                  <spacer name="slm2GeometryLayoutSpacer">
-                   <property name="orientation">
-                    <enum>Qt::Horizontal</enum>
-                   </property>
-                   <property name="sizeHint">
-                    <size>
-                     <width>10</width>
-                     <height>10</height>
-                    </size>
-                   </property>
-                  </spacer>
-                 </item>
-                 <item>
-                  <widget class="QLabel" name="slm2ActiveAreaLabel">
-                   <property name="text">
-                    <string>有效区：等待载入</string>
-                   </property>
-                  </widget>
-                 </item>
-                </layout>
-               </item>
-               <item>
-                <layout class="QHBoxLayout" name="slm2BodyLayout" stretch="1,0">
-                 <property name="spacing">
-                  <number>12</number>
-                 </property>
-                 <property name="leftMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="rightMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="topMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="bottomMargin">
-                  <number>0</number>
-                 </property>
                  <item>
                   <widget class="QLabel" name="slm2PreviewLabel">
                    <property name="text">
@@ -4015,217 +3287,219 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
 
 连接设备或选择输入文件后预览</string>
                    </property>
-                   <property name="alignment">
-                    <set>Qt::AlignCenter</set>
-                   </property>
-                   <property name="scaledContents">
-                    <bool>false</bool>
-                   </property>
+                   <property name="alignment"><set>Qt::AlignCenter</set></property>
+                   <property name="scaledContents"><bool>false</bool></property>
                    <property name="sizePolicy">
                     <sizepolicy hsizetype="Ignored" vsizetype="Ignored">
                      <horstretch>0</horstretch>
                      <verstretch>1</verstretch>
                     </sizepolicy>
                    </property>
+                   <property name="toolTip"><string>保持图像宽高比。有效区域预览不会缩放或移动实际硬件上的输入像素。</string></property>
                    <property name="minimumSize">
                     <size>
                      <width>168</width>
-                     <height>256</height>
+                     <height>100</height>
                     </size>
-                   </property>
-                   <property name="toolTip">
-                    <string>保持图像宽高比。有效区域预览不会缩放或移动实际硬件上的输入像素。</string>
                    </property>
                   </widget>
                  </item>
                  <item>
+                  <layout class="QVBoxLayout" name="slm2InfoLayout" stretch="1,1">
+                   <property name="spacing"><number>4</number></property>
+                   <item>
+                    <widget class="QLabel" name="slm2FrameInfoLabel">
+                     <property name="text"><string>文件：等待载入</string></property>
+                     <property name="textFormat"><enum>Qt::PlainText</enum></property>
+                     <property name="sizePolicy">
+                      <sizepolicy hsizetype="Ignored" vsizetype="Fixed">
+                       <horstretch>0</horstretch>
+                       <verstretch>0</verstretch>
+                      </sizepolicy>
+                     </property>
+                     <property name="minimumSize">
+                      <size>
+                       <width>0</width>
+                       <height>16</height>
+                      </size>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <layout class="QHBoxLayout" name="slm2GeometryLayout" stretch="47,53">
+                     <property name="spacing"><number>10</number></property>
+                     <item>
+                      <widget class="QLabel" name="slm2PanelInfoLabel">
+                       <property name="sizePolicy"><sizepolicy hsizetype="Ignored" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
+                       <property name="text"><string>面板 1920 × 1080</string></property>
+                      </widget>
+                     </item>
+                     <item>
+                      <widget class="QLabel" name="slm2ActiveAreaLabel">
+                       <property name="sizePolicy"><sizepolicy hsizetype="Ignored" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
+                       <property name="alignment"><set>Qt::AlignRight|Qt::AlignVCenter</set></property>
+                       <property name="text"><string>有效区：等待载入</string></property>
+                      </widget>
+                     </item>
+                    </layout>
+                   </item>
+                  </layout>
+                 </item>
+                </layout>
+               </item>
+               <item>
+                <layout class="QVBoxLayout" name="slm2SidebarLayout">
+                 <property name="spacing"><number>2</number></property>
+                 <item alignment="Qt::AlignVCenter">
                   <widget class="QWidget" name="slm2ControlsWidget">
                    <property name="minimumSize">
                     <size>
-                     <width>196</width>
+                     <width>188</width>
                      <height>0</height>
                     </size>
                    </property>
                    <property name="maximumSize">
                     <size>
-                     <width>196</width>
-                     <height>16777215</height>
+                     <width>188</width>
+                     <height>296</height>
                     </size>
                    </property>
                    <layout class="QVBoxLayout" name="slm2ControlsLayout">
-                    <property name="spacing">
-                     <number>6</number>
-                    </property>
-                    <property name="leftMargin">
-                     <number>0</number>
-                    </property>
-                    <property name="rightMargin">
-                     <number>0</number>
-                    </property>
-                    <property name="topMargin">
-                     <number>0</number>
-                    </property>
-                    <property name="bottomMargin">
-                     <number>0</number>
-                    </property>
+                    <property name="leftMargin"><number>0</number></property>
+                    <property name="topMargin"><number>0</number></property>
+                    <property name="rightMargin"><number>0</number></property>
+                    <property name="bottomMargin"><number>0</number></property>
+                    <property name="spacing"><number>6</number></property>
                     <item>
                      <layout class="QHBoxLayout" name="slm2InputActionsLayout">
-                      <item><widget class="QPushButton" name="slm2ImportImagesButton">
-                       <property name="text"><string>导入图像…</string></property>
-                       <property name="toolTip"><string>连接后可更换图像或目录，成功后立即显示第一张。双 SLM 联动时一起选择两路输入。</string></property>
-                      </widget></item>
-                      <item><widget class="QPushButton" name="slm2TestPatternButton">
-                       <property name="text"><string>测试图案…</string></property>
-                       <property name="toolTip"><string>手动显示全黑、全白或棋盘格；不触发采集，不替换输入序列。F4321 请使用图像上传流程。</string></property>
-                      </widget></item>
+                      <property name="spacing"><number>3</number></property>
+                      <item>
+                       <widget class="QPushButton" name="slm2ImportImagesButton">
+                        <property name="text"><string>导入图像…</string></property>
+                        <property name="toolTip"><string>连接后可更换图像或目录，成功后立即显示第一张。双 SLM 联动时一起选择两路输入。</string></property>
+                       </widget>
+                      </item>
+                      <item>
+                       <widget class="QPushButton" name="slm2TestPatternButton">
+                        <property name="text"><string>测试图案…</string></property>
+                        <property name="toolTip"><string>手动显示全黑、全白或棋盘格；不触发采集，不替换输入序列。F4321 请使用图像上传流程。</string></property>
+                       </widget>
+                      </item>
                      </layout>
                     </item>
                     <item>
-                     <widget class="QComboBox" name="slm2PreviewModeComboBox">
+                     <layout class="QHBoxLayout" name="slm2ViewLayout">
+                      <property name="spacing"><number>3</number></property>
                       <item>
-                       <property name="text">
-                        <string>有效区域</string>
-                       </property>
+                       <widget class="QComboBox" name="slm2PreviewModeComboBox">
+                        <item>
+                         <property name="text"><string>有效区域</string></property>
+                        </item>
+                        <item>
+                         <property name="text"><string>完整面板</string></property>
+                        </item>
+                        <property name="toolTip"><string>有效区域放大查看输入图案；完整面板查看1920×1080面板中的位置及偏移。</string></property>
+                       </widget>
                       </item>
                       <item>
-                       <property name="text">
-                        <string>完整面板</string>
-                       </property>
+                       <widget class="QComboBox" name="slm2ZoomComboBox">
+                        <item>
+                         <property name="text"><string>适应窗口</string></property>
+                        </item>
+                        <item>
+                         <property name="text"><string>1:1 像素</string></property>
+                        </item>
+                       </widget>
                       </item>
-                      <property name="toolTip">
-                       <string>有效区域放大查看输入图案；完整面板查看1920×1080面板中的位置及偏移。</string>
-                      </property>
-                     </widget>
+                     </layout>
                     </item>
                     <item>
-                     <widget class="QComboBox" name="slm2ZoomComboBox">
-                      <item>
-                       <property name="text">
-                        <string>适应窗口</string>
-                       </property>
-                      </item>
-                      <item>
-                       <property name="text">
-                        <string>1:1 像素</string>
-                       </property>
-                      </item>
-                     </widget>
-                    </item>
-                    <item>
-                     <layout class="QHBoxLayout" name="slm2RotationLayout">
-                      <property name="spacing">
-                       <number>6</number>
-                      </property>
+                     <layout class="QHBoxLayout" name="slm2RotationLayout" stretch="0,1,0,0">
+                      <property name="spacing"><number>2</number></property>
                       <item>
                        <widget class="QLabel" name="slm2RotationLabel">
-                        <property name="text">
-                         <string>旋转角度</string>
-                        </property>
-                        <property name="buddy">
-                         <cstring>slm2RotationSpinBox</cstring>
-                        </property>
+                        <property name="buddy"><cstring>slm2RotationSpinBox</cstring></property>
+                        <property name="text"><string>旋转</string></property>
                        </widget>
                       </item>
                       <item>
                        <widget class="QDoubleSpinBox" name="slm2RotationSpinBox">
-                        <property name="toolTip">
-                         <string>支持任意角度，例如 45°；正值顺时针，负值逆时针。先翻转再旋转，保留完整图像。暂停播放或停止录像后可调整。</string>
-                        </property>
-                        <property name="decimals">
-                         <number>1</number>
-                        </property>
-                        <property name="minimum">
-                         <double>-180.0</double>
-                        </property>
-                        <property name="maximum">
-                         <double>180.0</double>
-                        </property>
-                        <property name="singleStep">
-                         <double>1.0</double>
-                        </property>
-                        <property name="value">
-                         <double>0.0</double>
-                        </property>
-                        <property name="suffix">
-                         <string> °</string>
-                        </property>
-                        <property name="keyboardTracking">
-                         <bool>false</bool>
-                        </property>
+                        <property name="toolTip"><string>支持任意角度，例如 45°；正值顺时针，负值逆时针。先翻转再旋转，保留完整图像。暂停播放或停止录像后可调整。</string></property>
+                        <property name="decimals"><number>1</number></property>
+                        <property name="minimum"><double>-180.0</double></property>
+                        <property name="maximum"><double>180.0</double></property>
+                        <property name="singleStep"><double>1.0</double></property>
+                        <property name="value"><double>0.0</double></property>
+                        <property name="suffix"><string> °</string></property>
+                        <property name="keyboardTracking"><bool>false</bool></property>
                        </widget>
                       </item>
-                     </layout>
-                    </item>
-                    <item>
-                     <layout class="QHBoxLayout" name="slm2FlipLayout">
-                      <property name="spacing">
-                       <number>6</number>
-                      </property>
                       <item>
                        <widget class="QCheckBox" name="slm2HorizontalFlipCheckBox">
-                        <property name="text">
-                         <string>水平翻转</string>
-                        </property>
-                        <property name="toolTip">
-                         <string>先将原始图像左右镜像，再执行旋转。修改后应用到实际输出；CCD 同时影响预览、保存和录像。</string>
-                        </property>
-                        <property name="checked">
-                         <bool>false</bool>
-                        </property>
+                        <property name="checked"><bool>false</bool></property>
+                        <property name="text"><string>横翻</string></property>
+                        <property name="toolTip"><string>水平翻转</string></property>
+                        <property name="accessibleName"><string>水平翻转</string></property>
                        </widget>
                       </item>
                       <item>
                        <widget class="QCheckBox" name="slm2VerticalFlipCheckBox">
-                        <property name="text">
-                         <string>垂直翻转</string>
-                        </property>
-                        <property name="toolTip">
-                         <string>先将原始图像上下镜像，再执行旋转。修改后应用到实际输出；CCD 同时影响预览、保存和录像。</string>
-                        </property>
-                        <property name="checked">
-                         <bool>false</bool>
-                        </property>
+                        <property name="checked"><bool>false</bool></property>
+                        <property name="text"><string>竖翻</string></property>
+                        <property name="toolTip"><string>垂直翻转</string></property>
+                        <property name="accessibleName"><string>垂直翻转</string></property>
                        </widget>
                       </item>
                      </layout>
                     </item>
                     <item>
-                     <layout class="QHBoxLayout" name="slm2NavigationLayout">
-                      <property name="spacing">
-                       <number>4</number>
-                      </property>
-                      <property name="leftMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="rightMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="topMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="bottomMargin">
-                       <number>0</number>
-                      </property>
+                     <layout class="QHBoxLayout" name="slm2OffsetLayout" stretch="0,1,0,1">
+                      <property name="spacing"><number>3</number></property>
+                      <item>
+                       <widget class="QLabel" name="slm2OffsetXLabel">
+                        <property name="text"><string>X</string></property>
+                       </widget>
+                      </item>
+                      <item>
+                       <widget class="QSpinBox" name="slm2OffsetXSpinBox">
+                        <property name="minimum"><number>-1920</number></property>
+                        <property name="maximum"><number>1920</number></property>
+                        <property name="value"><number>0</number></property>
+                        <property name="suffix"><string> px</string></property>
+                       </widget>
+                      </item>
+                      <item>
+                       <widget class="QLabel" name="slm2OffsetYLabel">
+                        <property name="text"><string>Y</string></property>
+                       </widget>
+                      </item>
+                      <item>
+                       <widget class="QSpinBox" name="slm2OffsetYSpinBox">
+                        <property name="minimum"><number>-1080</number></property>
+                        <property name="maximum"><number>1080</number></property>
+                        <property name="value"><number>0</number></property>
+                        <property name="suffix"><string> px</string></property>
+                       </widget>
+                      </item>
+                     </layout>
+                    </item>
+                    <item>
+                     <layout class="QHBoxLayout" name="slm2NavigationLayout" stretch="1,2,0,1">
+                      <property name="spacing"><number>3</number></property>
                       <item>
                        <widget class="QPushButton" name="slm2PreviousButton">
-                        <property name="enabled">
-                         <bool>false</bool>
-                        </property>
-                        <property name="text">
-                         <string>‹</string>
-                        </property>
-                        <property name="toolTip">
-                         <string>上一帧</string>
-                        </property>
+                        <property name="enabled"><bool>false</bool></property>
+                        <property name="text"><string>‹</string></property>
+                        <property name="toolTip"><string>上一帧</string></property>
                         <property name="minimumSize">
                          <size>
-                          <width>28</width>
+                          <width>23</width>
                           <height>0</height>
                          </size>
                         </property>
                         <property name="maximumSize">
                          <size>
-                          <width>28</width>
+                          <width>48</width>
                           <height>16777215</height>
                          </size>
                         </property>
@@ -4233,15 +3507,9 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                       </item>
                       <item>
                        <widget class="QSpinBox" name="slm2FrameSpinBox">
-                        <property name="minimum">
-                         <number>1</number>
-                        </property>
-                        <property name="maximum">
-                         <number>999999</number>
-                        </property>
-                        <property name="value">
-                         <number>1</number>
-                        </property>
+                        <property name="minimum"><number>1</number></property>
+                        <property name="maximum"><number>999999</number></property>
+                        <property name="value"><number>1</number></property>
                         <property name="minimumSize">
                          <size>
                           <width>60</width>
@@ -4250,7 +3518,7 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                         </property>
                         <property name="maximumSize">
                          <size>
-                          <width>60</width>
+                          <width>82</width>
                           <height>16777215</height>
                          </size>
                         </property>
@@ -4258,9 +3526,7 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                       </item>
                       <item>
                        <widget class="QLabel" name="slm2TotalFramesLabel">
-                        <property name="text">
-                         <string>/ —</string>
-                        </property>
+                        <property name="text"><string>/ —</string></property>
                         <property name="minimumSize">
                          <size>
                           <width>32</width>
@@ -4269,7 +3535,7 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                         </property>
                         <property name="maximumSize">
                          <size>
-                          <width>32</width>
+                          <width>60</width>
                           <height>16777215</height>
                          </size>
                         </property>
@@ -4277,24 +3543,18 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                       </item>
                       <item>
                        <widget class="QPushButton" name="slm2NextButton">
-                        <property name="enabled">
-                         <bool>false</bool>
-                        </property>
-                        <property name="text">
-                         <string>›</string>
-                        </property>
-                        <property name="toolTip">
-                         <string>下一帧</string>
-                        </property>
+                        <property name="enabled"><bool>false</bool></property>
+                        <property name="text"><string>›</string></property>
+                        <property name="toolTip"><string>下一帧</string></property>
                         <property name="minimumSize">
                          <size>
-                          <width>28</width>
+                          <width>23</width>
                           <height>0</height>
                          </size>
                         </property>
                         <property name="maximumSize">
                          <size>
-                          <width>28</width>
+                          <width>48</width>
                           <height>16777215</height>
                          </size>
                         </property>
@@ -4304,664 +3564,304 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                     </item>
                     <item>
                      <layout class="QHBoxLayout" name="slm2PlayActionsLayout">
-                      <property name="spacing">
-                       <number>6</number>
-                      </property>
-                      <property name="leftMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="rightMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="topMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="bottomMargin">
-                       <number>0</number>
-                      </property>
+                      <property name="spacing"><number>3</number></property>
                       <item>
                        <widget class="QPushButton" name="slm2PlayButton">
-                        <property name="text">
-                         <string>播放</string>
-                        </property>
-                        <property name="enabled">
-                         <bool>false</bool>
-                        </property>
+                        <property name="text"><string>播放</string></property>
+                        <property name="enabled"><bool>false</bool></property>
                        </widget>
                       </item>
                       <item>
                        <widget class="QPushButton" name="slm2PauseButton">
-                        <property name="text">
-                         <string>暂停</string>
-                        </property>
-                        <property name="enabled">
-                         <bool>false</bool>
-                        </property>
+                        <property name="text"><string>暂停</string></property>
+                        <property name="enabled"><bool>false</bool></property>
+                       </widget>
+                      </item>
+                      <item>
+                       <widget class="QCheckBox" name="slm2HoldLastFrameCheckBox">
+                        <property name="checked"><bool>true</bool></property>
+                        <property name="text"><string>保持末帧</string></property>
                        </widget>
                       </item>
                      </layout>
-                    </item>
-                    <item>
-                     <layout class="QHBoxLayout" name="slm2OffsetLayout" stretch="0,1,0,1">
-                      <property name="spacing">
-                       <number>3</number>
-                      </property>
-                      <property name="leftMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="rightMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="topMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="bottomMargin">
-                       <number>0</number>
-                      </property>
-                      <item>
-                       <widget class="QLabel" name="slm2OffsetXLabel">
-                        <property name="text">
-                         <string>X</string>
-                        </property>
-                       </widget>
-                      </item>
-                      <item>
-                       <widget class="QSpinBox" name="slm2OffsetXSpinBox">
-                        <property name="minimum">
-                         <number>-1920</number>
-                        </property>
-                        <property name="maximum">
-                         <number>1920</number>
-                        </property>
-                        <property name="value">
-                         <number>0</number>
-                        </property>
-                        <property name="suffix">
-                         <string> px</string>
-                        </property>
-                       </widget>
-                      </item>
-                      <item>
-                       <widget class="QLabel" name="slm2OffsetYLabel">
-                        <property name="text">
-                         <string>Y</string>
-                        </property>
-                       </widget>
-                      </item>
-                      <item>
-                       <widget class="QSpinBox" name="slm2OffsetYSpinBox">
-                        <property name="minimum">
-                         <number>-1080</number>
-                        </property>
-                        <property name="maximum">
-                         <number>1080</number>
-                        </property>
-                        <property name="value">
-                         <number>0</number>
-                        </property>
-                        <property name="suffix">
-                         <string> px</string>
-                        </property>
-                       </widget>
-                      </item>
-                     </layout>
-                    </item>
-                    <item>
-                     <widget class="QCheckBox" name="slm2HoldLastFrameCheckBox">
-                      <property name="checked">
-                       <bool>true</bool>
-                      </property>
-                      <property name="text">
-                       <string>保持末帧</string>
-                      </property>
-                     </widget>
-                    </item>
-                    <item>
-                     <spacer name="slm2ControlsLayoutSpacer">
-                      <property name="orientation">
-                       <enum>Qt::Vertical</enum>
-                      </property>
-                      <property name="sizeHint">
-                       <size>
-                        <width>10</width>
-                        <height>10</height>
-                       </size>
-                      </property>
-                     </spacer>
                     </item>
                    </layout>
                   </widget>
                  </item>
                 </layout>
-               </item>
-               <item>
-                <widget class="QLabel" name="slm2FrameInfoLabel">
-                 <property name="text">
-                  <string>文件：等待载入</string>
-                 </property>
-                 <property name="textFormat">
-                  <enum>Qt::PlainText</enum>
-                 </property>
-                 <property name="sizePolicy">
-                  <sizepolicy hsizetype="Ignored" vsizetype="Fixed">
-                   <horstretch>0</horstretch>
-                   <verstretch>0</verstretch>
-                  </sizepolicy>
-                 </property>
-                 <property name="minimumSize">
-                  <size>
-                   <width>0</width>
-                   <height>16</height>
-                  </size>
-                 </property>
-                </widget>
                </item>
               </layout>
              </widget>
             </item>
             <item row="1" column="1">
              <widget class="QFrame" name="ccdPreviewCard">
-              <layout class="QVBoxLayout" name="ccdPreviewLayout">
-               <property name="spacing">
-                <number>7</number>
-               </property>
-               <property name="leftMargin">
-                <number>12</number>
-               </property>
-               <property name="rightMargin">
-                <number>12</number>
-               </property>
-               <property name="topMargin">
-                <number>12</number>
-               </property>
-               <property name="bottomMargin">
-                <number>12</number>
-               </property>
+              <layout class="QHBoxLayout" name="ccdPreviewLayout" stretch="1,0">
+               <property name="leftMargin"><number>4</number></property>
+               <property name="topMargin"><number>4</number></property>
+               <property name="rightMargin"><number>5</number></property>
+               <property name="bottomMargin"><number>4</number></property>
+               <property name="spacing"><number>6</number></property>
                <item>
-                <layout class="QHBoxLayout" name="ccdHeaderLayout">
-                 <property name="spacing">
-                  <number>8</number>
-                 </property>
-                 <property name="leftMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="rightMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="topMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="bottomMargin">
-                  <number>0</number>
-                 </property>
+                <layout class="QVBoxLayout" name="ccdImageLayout">
+                 <property name="spacing"><number>3</number></property>
                  <item>
-                  <widget class="QLabel" name="ccdBadgeLabel">
-                   <property name="text">
-                    <string>04</string>
-                   </property>
-                   <property name="minimumSize">
-                    <size>
-                     <width>26</width>
-                     <height>0</height>
-                    </size>
-                   </property>
-                   <property name="maximumSize">
-                    <size>
-                     <width>26</width>
-                     <height>16777215</height>
-                    </size>
-                   </property>
-                  </widget>
+                  <layout class="QHBoxLayout" name="ccdHeaderLayout" stretch="1,0">
+                   <property name="spacing"><number>3</number></property>
+                   <item>
+                    <widget class="QLabel" name="ccdTitleLabel">
+                     <property name="text"><string>相机 · 待连接</string></property>
+                     <property name="toolTip"><string>共用相机预览区；连接后显示 SDK 返回的实际型号。当前已接入度申 DVP2，ToupTek 通过独立 SDK 采集单色原始帧。</string></property>
+                     <property name="sizePolicy">
+                      <sizepolicy hsizetype="Ignored" vsizetype="Fixed">
+                       <horstretch>0</horstretch>
+                       <verstretch>0</verstretch>
+                      </sizepolicy>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QLabel" name="ccdStateLabel">
+                     <property name="text"><string>● 未连接</string></property>
+                    </widget>
+                   </item>
+                  </layout>
                  </item>
-                 <item>
-                  <widget class="QLabel" name="ccdTitleLabel">
-                   <property name="text">
-                    <string>相机 · 待连接</string>
-                   </property>
-                   <property name="toolTip">
-                    <string>共用相机预览区；连接后显示 SDK 返回的实际型号。当前已接入度申 DVP2，ToupTek 通过独立 SDK 采集单色原始帧。</string>
-                   </property>
-                  </widget>
-                 </item>
-                 <item>
-                  <spacer name="ccdHeaderLayoutSpacer">
-                   <property name="orientation">
-                    <enum>Qt::Horizontal</enum>
-                   </property>
-                   <property name="sizeHint">
-                    <size>
-                     <width>10</width>
-                     <height>10</height>
-                    </size>
-                   </property>
-                  </spacer>
-                 </item>
-                 <item>
-                  <widget class="QLabel" name="ccdStateLabel">
-                   <property name="text">
-                    <string>● 未连接</string>
-                   </property>
-                  </widget>
-                 </item>
-                </layout>
-               </item>
-               <item>
-                <layout class="QHBoxLayout" name="ccdGeometryLayout">
-                 <property name="spacing">
-                  <number>8</number>
-                 </property>
-                 <property name="leftMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="rightMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="topMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="bottomMargin">
-                  <number>0</number>
-                 </property>
-                 <item>
-                  <widget class="QLabel" name="ccdPanelInfoLabel">
-                   <property name="text">
-                    <string>采集尺寸 —</string>
-                   </property>
-                  </widget>
-                 </item>
-                 <item>
-                  <spacer name="ccdGeometryLayoutSpacer">
-                   <property name="orientation">
-                    <enum>Qt::Horizontal</enum>
-                   </property>
-                   <property name="sizeHint">
-                    <size>
-                     <width>10</width>
-                     <height>10</height>
-                    </size>
-                   </property>
-                  </spacer>
-                 </item>
-                 <item>
-                  <widget class="QLabel" name="ccdActiveAreaLabel">
-                   <property name="text">
-                    <string>预览帧率 — FPS</string>
-                   </property>
-                  </widget>
-                 </item>
-                </layout>
-               </item>
-               <item>
-                <layout class="QHBoxLayout" name="ccdBodyLayout" stretch="1,0">
-                 <property name="spacing">
-                  <number>12</number>
-                 </property>
-                 <property name="leftMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="rightMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="topMargin">
-                  <number>0</number>
-                 </property>
-                 <property name="bottomMargin">
-                  <number>0</number>
-                 </property>
                  <item>
                   <widget class="QLabel" name="ccdPreviewLabel">
-                   <property name="text">
-                    <string>等待相机画面
-
-连接 CCD 后显示采集帧</string>
-                   </property>
-                   <property name="alignment">
-                    <set>Qt::AlignCenter</set>
-                   </property>
-                   <property name="scaledContents">
-                    <bool>false</bool>
-                   </property>
+                   <property name="text"><string>等待相机画面</string></property>
+                   <property name="alignment"><set>Qt::AlignCenter</set></property>
+                   <property name="scaledContents"><bool>false</bool></property>
                    <property name="sizePolicy">
                     <sizepolicy hsizetype="Ignored" vsizetype="Ignored">
                      <horstretch>0</horstretch>
                      <verstretch>1</verstretch>
                     </sizepolicy>
                    </property>
+                   <property name="toolTip"><string>实时相机画面，保持原始宽高比。</string></property>
                    <property name="minimumSize">
                     <size>
                      <width>168</width>
-                     <height>256</height>
+                     <height>100</height>
                     </size>
-                   </property>
-                   <property name="toolTip">
-                    <string>实时相机画面，保持原始宽高比。</string>
                    </property>
                   </widget>
                  </item>
                  <item>
+                  <layout class="QVBoxLayout" name="ccdInfoLayout" stretch="1,1">
+                   <property name="spacing"><number>4</number></property>
+                   <item>
+                    <widget class="QLabel" name="ccdPanelInfoLabel">
+                     <property name="text"><string>采集尺寸 —</string></property>
+                     <property name="sizePolicy">
+                      <sizepolicy hsizetype="Ignored" vsizetype="Fixed">
+                       <horstretch>0</horstretch>
+                       <verstretch>0</verstretch>
+                      </sizepolicy>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <layout class="QHBoxLayout" name="ccdRatesLayout" stretch="55,45">
+                     <property name="spacing"><number>3</number></property>
+                     <item>
+                      <widget class="QLabel" name="ccdActiveAreaLabel">
+                       <property name="sizePolicy"><sizepolicy hsizetype="Ignored" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
+                       <property name="text"><string>预览帧率 — FPS</string></property>
+                      </widget>
+                     </item>
+                     <item>
+                      <widget class="QLabel" name="ccdFramesReceivedLabel">
+                       <property name="sizePolicy"><sizepolicy hsizetype="Ignored" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
+                       <property name="alignment"><set>Qt::AlignRight|Qt::AlignVCenter</set></property>
+                       <property name="text"><string>已保存 0 帧</string></property>
+                      </widget>
+                     </item>
+                    </layout>
+                   </item>
+                  </layout>
+                 </item>
+                </layout>
+               </item>
+               <item>
+                <layout class="QVBoxLayout" name="ccdSidebarLayout">
+                 <property name="spacing"><number>2</number></property>
+                 <item alignment="Qt::AlignVCenter">
                   <widget class="QWidget" name="ccdControlsWidget">
                    <property name="minimumSize">
                     <size>
-                     <width>176</width>
+                     <width>188</width>
                      <height>0</height>
                     </size>
                    </property>
                    <property name="maximumSize">
                     <size>
-                     <width>176</width>
-                     <height>16777215</height>
+                     <width>188</width>
+                     <height>296</height>
                     </size>
                    </property>
                    <layout class="QVBoxLayout" name="ccdControlsLayout">
-                    <property name="spacing">
-                     <number>6</number>
-                    </property>
-                    <property name="leftMargin">
-                     <number>0</number>
-                    </property>
-                    <property name="rightMargin">
-                     <number>0</number>
-                    </property>
-                    <property name="topMargin">
-                     <number>0</number>
-                    </property>
-                    <property name="bottomMargin">
-                     <number>0</number>
-                    </property>
+                    <property name="leftMargin"><number>0</number></property>
+                    <property name="topMargin"><number>0</number></property>
+                    <property name="rightMargin"><number>0</number></property>
+                    <property name="bottomMargin"><number>0</number></property>
+                    <property name="spacing"><number>6</number></property>
                     <item>
                      <widget class="QComboBox" name="ccdZoomComboBox">
+                      <property name="minimumSize">
+                       <size>
+                        <width>121</width>
+                        <height>0</height>
+                       </size>
+                      </property>
                       <item>
-                       <property name="text">
-                        <string>适应窗口</string>
-                       </property>
+                       <property name="text"><string>适应窗口</string></property>
                       </item>
                       <item>
-                       <property name="text">
-                        <string>跟随第三页视野</string>
-                       </property>
+                       <property name="text"><string>跟随第三页视野</string></property>
                       </item>
                      </widget>
                     </item>
                     <item>
-                     <layout class="QHBoxLayout" name="ccdRotationLayout">
-                      <property name="spacing">
-                       <number>6</number>
-                      </property>
+                     <layout class="QHBoxLayout" name="ccdRotationLayout" stretch="0,1,0,0">
+                      <property name="spacing"><number>2</number></property>
                       <item>
                        <widget class="QLabel" name="ccdRotationLabel">
-                        <property name="text">
-                         <string>旋转角度</string>
-                        </property>
-                        <property name="buddy">
-                         <cstring>ccdRotationSpinBox</cstring>
-                        </property>
+                        <property name="buddy"><cstring>ccdRotationSpinBox</cstring></property>
+                        <property name="text"><string>旋转</string></property>
                        </widget>
                       </item>
                       <item>
                        <widget class="QDoubleSpinBox" name="ccdRotationSpinBox">
-                        <property name="toolTip">
-                         <string>支持任意角度，例如 45°；正值顺时针，负值逆时针。先翻转再旋转，保留完整图像。暂停播放或停止录像后可调整。</string>
-                        </property>
-                        <property name="decimals">
-                         <number>1</number>
-                        </property>
-                        <property name="minimum">
-                         <double>-180.0</double>
-                        </property>
-                        <property name="maximum">
-                         <double>180.0</double>
-                        </property>
-                        <property name="singleStep">
-                         <double>1.0</double>
-                        </property>
-                        <property name="value">
-                         <double>0.0</double>
-                        </property>
-                        <property name="suffix">
-                         <string> °</string>
-                        </property>
-                        <property name="keyboardTracking">
-                         <bool>false</bool>
-                        </property>
+                        <property name="toolTip"><string>支持任意角度，例如 45°；正值顺时针，负值逆时针。先翻转再旋转，保留完整图像。暂停播放或停止录像后可调整。</string></property>
+                        <property name="decimals"><number>1</number></property>
+                        <property name="minimum"><double>-180.0</double></property>
+                        <property name="maximum"><double>180.0</double></property>
+                        <property name="singleStep"><double>1.0</double></property>
+                        <property name="value"><double>0.0</double></property>
+                        <property name="suffix"><string> °</string></property>
+                        <property name="keyboardTracking"><bool>false</bool></property>
                        </widget>
                       </item>
-                     </layout>
-                    </item>
-                    <item>
-                     <layout class="QHBoxLayout" name="ccdFlipLayout">
-                      <property name="spacing">
-                       <number>6</number>
-                      </property>
                       <item>
                        <widget class="QCheckBox" name="ccdHorizontalFlipCheckBox">
-                        <property name="text">
-                         <string>水平翻转</string>
-                        </property>
-                        <property name="toolTip">
-                         <string>先将原始图像左右镜像，再执行旋转。修改后应用到实际输出；CCD 同时影响预览、保存和录像。</string>
-                        </property>
-                        <property name="checked">
-                         <bool>false</bool>
-                        </property>
+                        <property name="checked"><bool>false</bool></property>
+                        <property name="text"><string>横翻</string></property>
+                        <property name="toolTip"><string>水平翻转</string></property>
+                        <property name="accessibleName"><string>水平翻转</string></property>
                        </widget>
                       </item>
                       <item>
                        <widget class="QCheckBox" name="ccdVerticalFlipCheckBox">
-                        <property name="text">
-                         <string>垂直翻转</string>
-                        </property>
-                        <property name="toolTip">
-                         <string>先将原始图像上下镜像，再执行旋转。修改后应用到实际输出；CCD 同时影响预览、保存和录像。</string>
-                        </property>
-                        <property name="checked">
-                         <bool>false</bool>
-                        </property>
+                        <property name="checked"><bool>false</bool></property>
+                        <property name="text"><string>竖翻</string></property>
+                        <property name="toolTip"><string>垂直翻转</string></property>
+                        <property name="accessibleName"><string>垂直翻转</string></property>
                        </widget>
                       </item>
                      </layout>
                     </item>
                     <item>
-                     <layout class="QHBoxLayout" name="ccdExposureSpinBoxLayout">
-                      <property name="spacing">
-                       <number>6</number>
-                      </property>
-                      <property name="leftMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="rightMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="topMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="bottomMargin">
-                       <number>0</number>
-                      </property>
+                     <layout class="QHBoxLayout" name="ccdExposureSpinBoxLayout" stretch="0,1">
+                      <property name="spacing"><number>4</number></property>
                       <item>
                        <widget class="QLabel" name="ccdExposureSpinBoxLabel">
-                        <property name="text">
-                         <string>曝光</string>
-                        </property>
+                        <property name="text"><string>曝光</string></property>
                        </widget>
                       </item>
                       <item>
                        <widget class="QDoubleSpinBox" name="ccdExposureSpinBox">
-                        <property name="decimals">
-                         <number>2</number>
-                        </property>
-                        <property name="minimum">
-                         <double>1</double>
-                        </property>
-                        <property name="maximum">
-                         <double>4294967295</double>
-                        </property>
-                        <property name="value">
-                         <double>10000</double>
-                        </property>
-                        <property name="suffix">
-                         <string> μs</string>
-                        </property>
+                        <property name="decimals"><number>2</number></property>
+                        <property name="minimum"><double>1</double></property>
+                        <property name="maximum"><double>4294967295</double></property>
+                        <property name="value"><double>10000</double></property>
+                        <property name="suffix"><string> μs</string></property>
                        </widget>
                       </item>
                      </layout>
                     </item>
                     <item>
-                     <layout class="QHBoxLayout" name="ccdGainSpinBoxLayout">
-                      <property name="spacing">
-                       <number>6</number>
-                      </property>
-                      <property name="leftMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="rightMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="topMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="bottomMargin">
-                       <number>0</number>
-                      </property>
+                     <layout class="QHBoxLayout" name="ccdGainSpinBoxLayout" stretch="0,1">
+                      <property name="spacing"><number>4</number></property>
                       <item>
                        <widget class="QLabel" name="ccdGainSpinBoxLabel">
-                        <property name="text">
-                         <string>增益</string>
-                        </property>
+                        <property name="text"><string>增益</string></property>
                        </widget>
                       </item>
                       <item>
                        <widget class="QDoubleSpinBox" name="ccdGainSpinBox">
-                        <property name="decimals">
-                         <number>2</number>
-                        </property>
-                        <property name="minimum">
-                         <double>0.01</double>
-                        </property>
-                        <property name="maximum">
-                         <double>1000</double>
-                        </property>
-                        <property name="value">
-                         <double>1</double>
-                        </property>
+                        <property name="decimals"><number>2</number></property>
+                        <property name="minimum"><double>0.01</double></property>
+                        <property name="maximum"><double>1000</double></property>
+                        <property name="value"><double>1</double></property>
                        </widget>
                       </item>
                      </layout>
                     </item>
                     <item>
                      <layout class="QHBoxLayout" name="ccdApplyLayout">
-                      <property name="spacing">
-                       <number>6</number>
-                      </property>
-                      <property name="leftMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="rightMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="topMargin">
-                       <number>0</number>
-                      </property>
-                      <property name="bottomMargin">
-                       <number>0</number>
-                      </property>
+                      <property name="spacing"><number>4</number></property>
                       <item>
                        <widget class="QCheckBox" name="ccdAutoExposureCheckBox">
-                        <property name="toolTip">
-                         <string>勾选后立即自动调节曝光。取消勾选锁定当前值，手动修改曝光或增益后点击“应用”。</string>
-                        </property>
-                        <property name="text">
-                         <string>自动</string>
-                        </property>
-                        <property name="checked">
-                         <bool>false</bool>
-                        </property>
+                        <property name="toolTip"><string>勾选后立即自动调节曝光。取消勾选锁定当前值，手动修改曝光或增益后点击“应用”。</string></property>
+                        <property name="checked"><bool>false</bool></property>
+                        <property name="text"><string>自动曝光</string></property>
                        </widget>
                       </item>
                       <item>
                        <widget class="QPushButton" name="ccdApplyParametersButton">
-                        <property name="enabled">
-                         <bool>false</bool>
-                        </property>
-                        <property name="text">
-                         <string>应用</string>
-                        </property>
+                        <property name="enabled"><bool>false</bool></property>
+                        <property name="text"><string>应用</string></property>
                        </widget>
                       </item>
                      </layout>
                     </item>
                     <item>
-                     <widget class="QPushButton" name="ccdCaptureButton">
-                      <property name="text">
-                       <string>保存</string>
-                      </property>
-                      <property name="enabled">
-                       <bool>false</bool>
-                      </property>
-                     </widget>
+                     <layout class="QHBoxLayout" name="ccdSaveLayout">
+                      <property name="spacing"><number>3</number></property>
+                      <item>
+                       <widget class="QPushButton" name="ccdCaptureButton">
+                        <property name="text"><string>保存</string></property>
+                        <property name="enabled"><bool>false</bool></property>
+                       </widget>
+                      </item>
+                      <item>
+                       <widget class="QPushButton" name="ccdSaveAsButton">
+                        <property name="text"><string>另存为…</string></property>
+                        <property name="toolTip"><string>选择文件名和位置后，采集并保存一帧新的完整图像，不改变默认保存目录。</string></property>
+                        <property name="enabled"><bool>false</bool></property>
+                       </widget>
+                      </item>
+                      <item>
+                       <widget class="QPushButton" name="ccdRecordButton">
+                        <property name="text"><string>开始录像</string></property>
+                        <property name="enabled"><bool>false</bool></property>
+                       </widget>
+                      </item>
+                     </layout>
                     </item>
                     <item>
-                     <widget class="QPushButton" name="ccdSaveAsButton">
-                      <property name="text"><string>另存为…</string></property>
-                      <property name="toolTip"><string>选择文件名和位置后，采集并保存一帧新的完整图像，不改变默认保存目录。</string></property>
-                      <property name="enabled"><bool>false</bool></property>
-                     </widget>
-                    </item>
-                    <item>
-                     <widget class="QPushButton" name="ccdRecordButton">
-                      <property name="text">
-                       <string>开始录像</string>
+                     <widget class="QLabel" name="ccdFrameInfoLabel">
+                      <property name="text"><string>等待相机帧</string></property>
+                      <property name="textFormat"><enum>Qt::PlainText</enum></property>
+                      <property name="sizePolicy">
+                       <sizepolicy hsizetype="Ignored" vsizetype="Fixed">
+                        <horstretch>0</horstretch>
+                        <verstretch>0</verstretch>
+                       </sizepolicy>
                       </property>
-                      <property name="enabled">
-                       <bool>false</bool>
-                      </property>
-                     </widget>
-                    </item>
-                    <item>
-                     <spacer name="ccdControlsLayoutSpacer">
-                      <property name="orientation">
-                       <enum>Qt::Vertical</enum>
-                      </property>
-                      <property name="sizeHint">
+                      <property name="minimumSize">
                        <size>
-                        <width>10</width>
-                        <height>10</height>
+                        <width>0</width>
+                        <height>44</height>
                        </size>
                       </property>
-                     </spacer>
-                    </item>
-                    <item>
-                     <widget class="QLabel" name="ccdFramesReceivedLabel">
-                      <property name="text">
-                       <string>已保存 0 帧</string>
-                      </property>
+                      <property name="alignment"><set>Qt::AlignLeft|Qt::AlignVCenter</set></property>
                      </widget>
                     </item>
                    </layout>
                   </widget>
                  </item>
                 </layout>
-               </item>
-               <item>
-                <widget class="QLabel" name="ccdFrameInfoLabel">
-                 <property name="text">
-                  <string>等待相机帧</string>
-                 </property>
-                 <property name="textFormat">
-                  <enum>Qt::PlainText</enum>
-                 </property>
-                 <property name="sizePolicy">
-                  <sizepolicy hsizetype="Ignored" vsizetype="Fixed">
-                   <horstretch>0</horstretch>
-                   <verstretch>0</verstretch>
-                  </sizepolicy>
-                 </property>
-                 <property name="minimumSize">
-                  <size>
-                   <width>0</width>
-                   <height>16</height>
-                  </size>
-                 </property>
-                </widget>
                </item>
               </layout>
              </widget>
@@ -4971,7 +3871,7 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
          </widget>
         </item>
         <item>
-         <layout class="QHBoxLayout" name="previewFooterLayout">
+         <layout class="QHBoxLayout" name="previewFooterLayout" stretch="1,0,2">
           <property name="spacing">
            <number>8</number>
           </property>
@@ -4989,6 +3889,9 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
           </property>
           <item>
            <widget class="QLabel" name="sessionHintLabel">
+            <property name="sizePolicy">
+             <sizepolicy hsizetype="Ignored" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy>
+            </property>
             <property name="text">
              <string>当前实验：尚未开始</string>
             </property>
@@ -5009,6 +3912,10 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
           </item>
           <item>
            <widget class="QLabel" name="capturePathLabel">
+            <property name="sizePolicy">
+             <sizepolicy hsizetype="Ignored" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy>
+            </property>
+            <property name="alignment"><set>Qt::AlignRight|Qt::AlignVCenter</set></property>
             <property name="text">
              <string>保存目录：output/dvp2_camera</string>
             </property>

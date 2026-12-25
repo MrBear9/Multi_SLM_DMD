@@ -150,14 +150,16 @@ class HolographyController(QtCore.QObject):
                         ccdAutoExposureCheckBox=w.camera_parameters.get('auto', False))
         return settings
 
-    def start_imaging(self):
+    def start_imaging(self, *, assisted=True):
         from ..holography.acquisition import sync_levels
         from ..holography.dmd_imaging import focal_length
         w = self.window
         w.inputs.check_idle()
         if self.active:
             raise ValueError('请先完成当前全息任务。')
-        if w.network_dmd() is not None or not {'dmd', 'slm2'} <= w.devices.keys():
+        if w.network_dmd() is not None or 'dmd' not in w.devices:
+            raise ValueError('请连接普通显示器 DMD。')
+        if assisted and 'slm2' not in w.devices:
             raise ValueError('辅助成像需要普通显示器 DMD 和 SLM2。')
         if w.demo or not w.camera_ready or w.camera is None or not w.camera.isRunning():
             raise ValueError('请连接真实 CCD 并等待采集就绪。')
@@ -167,22 +169,28 @@ class HolographyController(QtCore.QObject):
                     geometry_search_roi={}, average_frames=1)
         packet = w.camera_preview_packet
         sync_levels(c, w.camera_parameters, packet[0] if packet else None)
-        nominal = focal_length(c)
+        nominal = focal_length(c) if assisted else None
         dmd = w.devices['dmd'].display
         if not (64 <= c.align_dmd_width <= dmd.width and 64 <= c.align_dmd_height <= dmd.height):
             raise ValueError('DMD 参考区域尺寸无效或超出面板。')
         c.discard_frames = 0 if w.camera_parameters.get('camera', {}).get('vendor') == 'ToupTek' else min(1, c.discard_frames)
         c.settle_seconds = min(.1, c.settle_seconds)
         if not (c.geometry_auto_exposure and w.camera_parameters.get('exposure_range')):
-            self.validate_exposure(c.exposure_for(w.camera_parameters['exposure']))
+            self.validate_exposure(w.camera_parameters['exposure'])
         settings = self.hardware_settings()
         self.bridge.directory = tempfile.TemporaryDirectory(prefix='dmd_imaging_')
         task = DmdImagingTask(c, Path(self.bridge.directory.name), settings, w.camera_parameters.copy(), self)
+        task.assisted = assisted
         self.capture_task = self.bridge.task = task
         self.focus_only, self.stopping = True, False
         ui.hide()
         panel = w.ccd_detail.focus
-        panel.begin_imaging(c, nominal)
+        if assisted:
+            panel.begin_imaging(c, nominal)
+        else:
+            panel.open_test('退出基准标定')
+            panel.target.setText('DMD 基准标定 · 9×9 点阵')
+            panel.display('正在测量 DMD 基准…')
         task.requested.connect(self.bridge.dispatch)
         task.progress.connect(panel.display)
         task.finished.connect(self.finish_imaging)
@@ -196,7 +204,12 @@ class HolographyController(QtCore.QObject):
         panel = self.window.ccd_detail.focus
         if not self.stopping and task.result is not None:
             f, warning = task.result
-            panel.display(f'保持焦距 {f:.3f} mm' + ('  ·  '+warning if warning else ''),
+            if task.reference:
+                self.window.ccd_detail.geometry_overlay.remember_dmd(
+                    *task.reference,self.hardware_signature(include_illumination=False),
+                    '辅助成像 ROI' if task.assisted else '基准 ROI')
+            message = f'保持焦距 {f:.3f} mm' if task.assisted else 'DMD 基准标定完成'
+            panel.display(message + ('  ·  '+warning if warning else ''),
                           '#ffcd75' if warning else '#63f7a5')
             # Keep the display reservation, without a polling thread, until exit.
             return
@@ -238,13 +251,13 @@ class HolographyController(QtCore.QObject):
             config.operation = operation or config.operation
             config.geometry_profile = {}
             config.magnification_source = 'manual'
+        from ..holography.target import image_job
+        config = image_job(config)
         if config.live:
             limits = w.camera_parameters.get('exposure_range')
             if config.operation in ('geometry','alignment') and config.geometry_auto_exposure and not limits:
                 config.geometry_auto_exposure = False
                 self.log('相机未提供曝光范围，使用固定曝光。')
-            if config.prepares_exposure and config.stage_exposure_enabled and limits:
-                config.geometry_exposure_us = float(np.clip(config.geometry_exposure_us, *limits[:2]))
         if config.operation == 'geometry':
             from ..holography.geometry_limits import validate_probe_bandwidth
             if config.geometry_method=='dot_array':
@@ -292,12 +305,7 @@ class HolographyController(QtCore.QObject):
                 raise ValueError('请等待设备操作完成。')
             if set(config.active_slms)-set(w.devices):
                 raise ValueError('请连接所选 SLM；单层模式不要求另一片连接。')
-            # Calibration and focus captures explicitly lock the saved preview
-            # settings (or the task's own exposure) before displaying a pattern.
-            if (w.camera_parameters.get('auto', True) and not config.stage_exposure_enabled
-                    and config.operation not in ('geometry', 'alignment', 'lut')):
-                raise ValueError('请在主界面取消勾选自动曝光。')
-            self.validate_exposure(config.exposure_for(w.camera_parameters['exposure']))
+            self.validate_exposure(w.camera_parameters['exposure'])
             if w.network_dmd() is not None:
                 raise ValueError('首版全息回环请使用固定照明或普通 DMD，暂不管理 F4321。')
             if config.operation == 'alignment':
@@ -326,7 +334,7 @@ class HolographyController(QtCore.QObject):
         root = Path(ui.outputPath.text().strip()).resolve() / (datetime.now().strftime('%Y%m%d_%H%M%S')+'_'+uuid4().hex[:6])
         root.mkdir(parents=True, exist_ok=False)
         self.root = root
-        hardware = self.hardware_signature(config.exposure_for(self.original['ccdExposureSpinBox'])) if config.live else None
+        hardware = self.hardware_signature(self.original['ccdExposureSpinBox']) if config.live else None
         job = {'config': asdict(config), 'output': str(root), 'hardware': hardware}
         if focus_key:
             job['focus_only'] = True
@@ -371,23 +379,14 @@ class HolographyController(QtCore.QObject):
         self.log('开始；结果目录：'+str(root))
         if config.live:
             label = '预检起始曝光' if config.prepares_exposure else '本次固定曝光'
-            self.log(f'{label} {config.exposure_for(self.original["ccdExposureSpinBox"]):g} μs，任务结束恢复原曝光。')
+            self.log(f'{label} {self.original["ccdExposureSpinBox"]:g} μs，任务结束恢复原曝光。')
 
     def validate_exposure(self, exposure):
         limits=self.window.camera_parameters.get('exposure_range')
+        if not np.isfinite(exposure) or exposure <= 0:
+            raise ValueError('相机曝光读数无效。')
         if limits and not limits[0] <= exposure <= limits[1]:
             raise ValueError(f'曝光 {exposure:g} μs 超出当前相机范围 {limits[0]:g}～{limits[1]:g} μs。')
-
-    def apply_preview_exposure(self):
-        w=self.window
-        if self.active or w.automation_active:
-            raise ValueError('请等待当前硬件任务结束。')
-        if not w.camera_ready or w.camera is None:
-            raise ValueError('请先连接相机。')
-        exposure=self.dialog.reconstruction_exposure_us.value()
-        self.validate_exposure(exposure)
-        w.camera.submit('parameters',exposure,w.camera_parameters['gain'],False)
-        self.log(f'已请求重建预览曝光 {exposure:g} μs，并关闭自动曝光。')
 
     def hardware_signature(self, exposure=None, *, include_illumination=True):
         w = self.window
@@ -471,12 +470,8 @@ class HolographyController(QtCore.QObject):
             if not self.hardware_active or self.config.operation != 'geometry' or not self.config.geometry_auto_exposure:
                 raise ValueError('当前任务不允许更新自动标定曝光。')
             exposure = float(message['exposure_us'])
-            field = self.dialog.geometry_exposure_us
-            if not np.isfinite(exposure) or not field.minimum() <= exposure <= field.maximum():
-                raise ValueError('自动标定返回了无效的锁定曝光值。')
             self.validate_exposure(exposure)
-            field.setValue(exposure)
-            self.log(f'已将几何标定曝光更新为 {exposure:g} μs，可随全息参数保存。')
+            self.log(f'本次几何标定曝光已锁定为 {exposure:g} μs。')
         elif kind == 'preview':
             if message['kind'] not in ('target','simulation','camera','camera_raw'):
                 raise ValueError('未知预览类型。')
@@ -570,7 +565,6 @@ class HolographyController(QtCore.QObject):
                     if not widget.minimum()<=value<=widget.maximum():
                         raise ValueError('建议偏移超出面板控件范围。')
                     settings[field] = value
-            settings['ccdExposureSpinBox']=self.config.exposure_for(settings['ccdExposureSpinBox'])
             if 'exposure_us' in message:
                 if self.config.operation != 'geometry' and not self.config.prepares_exposure:
                     raise ValueError('当前任务不允许调整曝光。')
@@ -730,6 +724,9 @@ class HolographyController(QtCore.QObject):
                         lines[-1] += f' 复拍匹配 {row["verified_matched"]}/{self.config.array_count} 点。'
                 self.dialog.alignmentSummary.setText('\n'.join(lines))
                 self.pending_alignment = result
+                self.window.ccd_detail.geometry_overlay.remember_dmd(
+                    result.get('reference_quad_ccd_px'),result['reference_ccd_px'],
+                    result.get('raw_shape'),result['hardware'])
             except (OSError,ValueError,KeyError,TypeError) as exc:
                 self.worker_error = '无法读取对准结果：'+str(exc)
                 success = False
@@ -843,6 +840,7 @@ class HolographyController(QtCore.QObject):
                 raise RuntimeError('补偿应用失败，设备恢复未确认：'+'，'.join(errors)) from exc
             raise
         self.pending_alignment = None
+        w.ccd_detail.geometry_overlay.alignment_applied(result,current)
         if profiles:
             self.dialog.settings.alignment_applied(profiles)
         self.dialog.alignmentSummary.setText(self.dialog.alignmentSummary.text()+'\n已应用到主界面。')
@@ -883,5 +881,3 @@ class HolographyController(QtCore.QObject):
                 w.synchronizeSlmsCheckBox.setChecked(paired)
             w.update_actions()
         self.log('相位已导入；已连接的所选 SLM 已显示。')
-        if self.dialog.values().stage_exposure_enabled and w.camera_ready:
-            self.apply_preview_exposure()

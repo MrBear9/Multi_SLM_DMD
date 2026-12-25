@@ -20,8 +20,9 @@ from ..devices.dvp2_camera import sdk as dvp
 from ..devices.dvp2_camera.controller import camera_identity
 from ..utils.paths import TOOLS_ROOT
 from ..utils.image_transforms import ImageTransform
+from ..utils.panel_fill import PanelFill
 from ..utils.dmd_images import DmdImageOptions, prepare_image
-from .configuration import (editors, read_values, apply_values, read_configuration,
+from .configuration import (PANEL_FIELDS, editors, read_values, apply_values, read_configuration,
                             write_configuration, input_path, pil_image_qimage,
                             camera_qimage, set_preview)
 from .dmd_backends import DMD_BACKENDS, selected_dmd, create_display
@@ -49,6 +50,8 @@ class MainWindow(QtWidgets.QMainWindow):
         super().__init__()
         uic.loadUi(str(TOOLS_ROOT / 'ui' / 'MainWindow.ui'), self)
         self.device_sections = setup_configuration_sections(self)
+        for key in DISPLAY_KEYS:
+            self.setup_panel_fill(key)
         self._configuration_editors = editors(self)
         self.ccd_default_ranges = [(w.minimum(), w.maximum()) for w in
                                   (self.ccdExposureSpinBox, self.ccdGainSpinBox)]
@@ -82,6 +85,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.disconnected_camera_fields = {}
         self.holography = HolographyController(self)
         self.transforms = {key: ImageTransform() for key in (*DISPLAY_KEYS, 'ccd')}
+        self.panel_fills = {}
         self.inputs = LiveInputs(self)
         self.demo_directory = None
         self.timers = {}
@@ -136,11 +140,15 @@ class MainWindow(QtWidgets.QMainWindow):
             timer.setInterval(100)
             timer.timeout.connect(partial(self.guard, partial(self.apply_offset, key)))
             self.offset_timers[key] = timer
-            for axis in ('X', 'Y'):
-                spin = getattr(self, key + 'Offset' + axis + 'SpinBox')
+            for suffix in PANEL_FIELDS:
+                spin = getattr(self, key + suffix)
                 spin.setKeyboardTracking(False)
                 spin.valueChanged.connect(lambda _, timer=timer: timer.start())
-                spin.setToolTip('按原生像素平移，自动应用。越界部分裁掉；选择“完整面板”查看实际位置。')
+                if suffix.startswith('Offset'):
+                    spin.setToolTip('按原生像素平移，自动应用。越界部分裁掉；选择“完整面板”查看实际位置。')
+                else:
+                    mode = getattr(self, key + 'PreviewModeComboBox')
+                    spin.valueChanged.connect(lambda _, mode=mode: mode.setCurrentIndex(1))
         self.synchronizeDmdCcdCheckBox.toggled.connect(self.capture_sync_changed)
         self.slmCaptureSourceComboBox.currentIndexChanged.connect(self.slm_capture_sync_changed)
         self.ccdApplyParametersButton.clicked.connect(partial(self.guard, self.apply_camera_parameters))
@@ -160,7 +168,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.ccd_detail = CcdDetailController(self)
         self.capture_export = CaptureExport(self)
         self.toupcam = ToupControls(self)
-        self.mainTabWidget.currentChanged.connect(lambda _: self.refresh_preview('ccd'))
+        self.mainTabWidget.currentChanged.connect(self.page_changed)
         if demo:
             self.setup_demo()
         if config_path:
@@ -174,6 +182,25 @@ class MainWindow(QtWidgets.QMainWindow):
             self.reload_safely(key)
         self.update_actions()
         self.statusBar().showMessage('演示模式：不会加载厂商 DLL 或连接真实硬件。' if demo else '就绪：配置参数后连接设备。')
+
+    def setup_panel_fill(self, key):
+        row = QtWidgets.QHBoxLayout()
+        row.setSpacing(3)
+        for suffix, label, maximum, hint in (
+                ('BackgroundSpinBox', '外围', 255, '外围灰度 0–255。16 位相位图按满量程换算。'),
+                ('FadeSpinBox', '渐变', 1024, '从图像边缘向外过渡到外围灰度的像素数。0 为直接填充。')):
+            spin = QtWidgets.QSpinBox()
+            spin.setObjectName(key + suffix)
+            spin.setRange(0, maximum)
+            spin.setAccessibleName(key.upper() + ' ' + label)
+            spin.setToolTip(hint + (' DMD 1 位模式仅输出黑白，不使用渐变。' if key == 'dmd' else ''))
+            if suffix == 'FadeSpinBox':
+                spin.setSuffix(' px')
+            setattr(self, spin.objectName(), spin)
+            row.addWidget(QtWidgets.QLabel(label))
+            row.addWidget(spin, 1)
+        layout = getattr(self, key + 'ControlsLayout')
+        layout.insertLayout(layout.indexOf(getattr(self, key + 'OffsetLayout')) + 1, row)
 
     @property
     def automation_active(self):
@@ -217,7 +244,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.dmdUploadButton.setVisible(is_network)
         self.dmdDeviceInfoLabel.setVisible(is_network)
         self.dmdShowCursorCheckBox.setVisible(not is_network)
-        self.dmdOutputHintLabel.setText('缓存 BMP · 原始像素' if is_network else '原始像素 · 居中输出')
+        self.dmdImportImagesButton.setVisible(not is_network)
+        self.dmdTestPatternButton.setVisible(not is_network)
+        self.dmdPanelInfoLabel.setToolTip('缓存 BMP · 原始像素' if is_network else '原始像素 · 居中输出')
         self.update_conversion_controls()
 
     def update_conversion_controls(self):
@@ -535,7 +564,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if settings['f4321EnabledCheckBox']:
             self.pending_devices = devices
             self.dmdStateLabel.setText('● 连接 / 上传中')
-            self.dmdDeviceInfoLabel.setText('正在查询面板并准备 BMP…')
+            self.dmdDeviceInfoLabel.setText('正在准备 BMP…')
             self.statusBar().showMessage('正在连接 F4321 并上传转换后的图像；可取消。')
             self.start_device_task(lambda cancel: devices['dmd'].open(cancel),
                 lambda _: self.complete_connection(settings, devices), self.connection_failed)
@@ -554,7 +583,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.devices = retained
         self.connected = bool(retained)
         self.dmdStateLabel.setText('● 连接未完成')
-        self.dmdDeviceInfoLabel.setText('未就绪，请检查网络、SDK 和图像参数')
+        self.dmdDeviceInfoLabel.setText('未就绪，请检查连接')
         self.statusBar().showMessage(message)
         if not self.closing:
             QtWidgets.QMessageBox.warning(self, 'F4321 连接 / 上传失败', message)
@@ -634,6 +663,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 f'序列号：{identity.get("serial") or "未知"}\n'
                 f'设备名称：{identity.get("friendly_name") or "未命名"}')
         else:
+            self.ccdTitleLabel.setText('相机 · 演示')
             self.ccdTitleLabel.setToolTip('演示模式：使用合成图像，未连接真实相机。')
         fields = self.camera_field_values()
         self.on_camera_parameters(parameters)
@@ -770,33 +800,38 @@ class MainWindow(QtWidgets.QMainWindow):
         values = read_values(self) if values is None else values
         path = self.paths[key][index] if path is None else path
         transform = ImageTransform.from_settings(values, key)
-        background = values['slm1BackgroundSpinBox'] if key == 'slm1' else 0
+        fill = PanelFill.from_settings(values, key)
+        display = self.frame_display(key)
         opened = prepare_image(path, DmdImageOptions.from_settings(values)) if key == 'dmd' else Image.open(path)
         with opened as original:
-            with transform.apply_pil(original, fill=background) as transformed:
+            size = transform.output_size(original.size)
+            if key == 'dmd' and values.get('f4321EnabledCheckBox') and key not in self.devices:
+                display = zkwx.Monitor(0, 0, 0, max(1920, size[0]), max(1080, size[1]), False)
+            origin = frame_origin(key, size, display, values)
+            with transform.apply_pil(original, fill=fill.color(original.mode)) as transformed:
                 source = pil_image_qimage(transformed)
-        display = self.frame_display(key)
-        unknown_panel = key == 'dmd' and values.get('f4321EnabledCheckBox') and key not in self.devices
-        if unknown_panel:
-            display = zkwx.Monitor(0, 0, 0, max(1920, source.width()), max(1080, source.height()), False)
-        origin = frame_origin(key, (source.width(), source.height()), display, values)
-        canvas = QtGui.QImage(display.width, display.height, QtGui.QImage.Format_ARGB32)
-        canvas.fill(QtGui.QColor(background, background, background))
-        painter = QtGui.QPainter(canvas)
-        painter.drawImage(origin[0], origin[1], source)
-        painter.end()
-        return source, canvas, origin, display, path, transform
+            if fill.enabled:
+                with fill.canvas(original, transform, (display.width, display.height), origin) as panel:
+                    canvas = pil_image_qimage(panel)
+            else:
+                canvas = QtGui.QImage(display.width, display.height, QtGui.QImage.Format_ARGB32)
+                canvas.fill(QtCore.Qt.black)
+                painter = QtGui.QPainter(canvas)
+                painter.drawImage(origin[0], origin[1], source)
+                painter.end()
+        return source, canvas, origin, display, path, transform, fill
 
     def publish_frame(self, key, prepared):
-        source, canvas, origin, display, path, transform = prepared
+        source, canvas, origin, display, path, transform, fill = prepared
         self.transforms[key] = transform
+        self.panel_fills[key] = {'gray': fill.gray, 'fade_px': fill.width}
         self.source_images[key] = source
         self.images[key] = canvas
         self.refresh_preview(key)
         getattr(self, key + 'FrameInfoLabel').setText('文件：' + path.name)
         getattr(self, key + 'FrameInfoLabel').setToolTip(str(path))
         unknown_panel = key == 'dmd' and self.f4321EnabledCheckBox.isChecked() and key not in self.devices
-        getattr(self, key + 'PanelInfoLabel').setText('面板尺寸：连接后读取' if unknown_panel else f'面板 {display.width} × {display.height}')
+        getattr(self, key + 'PanelInfoLabel').setText('面板待连接' if unknown_panel else f'面板 {display.width} × {display.height}')
         getattr(self, key + 'ActiveAreaLabel').setText(f'有效区 {source.width()} × {source.height()}')
         getattr(self, key + 'ActiveAreaLabel').setToolTip(f'有效区左上角：({origin[0]}, {origin[1]}) 面板像素')
 
@@ -1010,9 +1045,8 @@ class MainWindow(QtWidgets.QMainWindow):
         elif self.paths[key]:
             self.render_frame(key, self.indices[key])
         if self.settings is not None:
-            for axis in ('X', 'Y'):
-                field = key + 'Offset' + axis + 'SpinBox'
-                self.settings[field] = values[field]
+            for suffix in PANEL_FIELDS:
+                self.settings[key + suffix] = values[key + suffix]
 
     def reupload_dmd(self):
         network = self.network_dmd()
@@ -1025,13 +1059,13 @@ class MainWindow(QtWidgets.QMainWindow):
         previous = self.transforms['dmd']
         index = self.indices['dmd']
         self.dmdStateLabel.setText('● 上传中')
-        self.dmdDeviceInfoLabel.setText('正在转换并重新上传…')
+        self.dmdDeviceInfoLabel.setText('正在重新上传…')
 
         def complete(_):
             try:
                 network.show(self.paths['dmd'][index], values)
                 self.render_frame('dmd', index)
-                for suffix in (*TRANSFORM_SUFFIXES, 'OffsetXSpinBox', 'OffsetYSpinBox'):
+                for suffix in (*TRANSFORM_SUFFIXES, *PANEL_FIELDS):
                     self.settings['dmd' + suffix] = values['dmd' + suffix]
                 self.dmdStateLabel.setText('● 演示设备' if self.demo else '● 已连接')
                 self.dmdDeviceInfoLabel.setText(f'缓存就绪 · {len(self.paths["dmd"])} 张')
@@ -1046,7 +1080,7 @@ class MainWindow(QtWidgets.QMainWindow):
                     control.setValue(value) if suffix == 'RotationSpinBox' else control.setChecked(value)
             network.uploaded = False
             self.dmdStateLabel.setText('● 未就绪')
-            self.dmdDeviceInfoLabel.setText('上传未完成 · 请断开后重连')
+            self.dmdDeviceInfoLabel.setText('上传失败，请重连')
             self.statusBar().showMessage(message)
             if not self.closing:
                 QtWidgets.QMessageBox.warning(self, 'F4321 上传失败', message)
@@ -1209,6 +1243,7 @@ class MainWindow(QtWidgets.QMainWindow):
                     'display_files': {k: str(self.inputs.current_path(k)) for k in self.devices},
                     'test_patterns': {k: name for k, (name, _) in self.inputs.tests.items() if k in self.devices},
                     'display_transforms': {k: self.transforms[k].as_dict() for k in self.devices},
+                    'panel_fill': {k: self.panel_fills[k] for k in self.devices if k in self.panel_fills},
                     'dmd_conversion': DmdImageOptions.from_settings(settings).as_dict(),
                     'dmd_backend': 'f4321' if settings.get('f4321EnabledCheckBox') else 'desktop'}
         if automatic:
@@ -1301,12 +1336,58 @@ class MainWindow(QtWidgets.QMainWindow):
         raw_shape = metadata.get('raw_shape', image.shape)
         self.ccdPanelInfoLabel.setText(f'采集 {raw_shape[1]} × {raw_shape[0]}' + self.inputs.preview.summary)
         self.ccdPanelInfoLabel.setToolTip(f'变换后图像：{image.shape[1]} × {image.shape[0]}' + self.inputs.preview.status)
-        self.ccdFrameInfoLabel.setText(f'{acquisition_fps_text(metadata)} · 曝光 {metadata["exposure"]:g} μs · 增益 {metadata["gain"]:g}'
-                                       + self.inputs.exposure_hint(raw,metadata["exposure"],metadata))
+        quality = self.inputs.exposure_hint(raw, metadata["exposure"], metadata)
+        levels = f'曝光 {metadata["exposure"]:g} μs · 增益 {metadata["gain"]:g}'
+        self.ccdFrameInfoLabel.setText(acquisition_fps_text(metadata) + '\n' + (quality or levels))
+        self.ccdFrameInfoLabel.setToolTip(levels + '\n' + quality)
         self.ccdStateLabel.setText('● 演示图像源' if self.demo else '● 正在取帧')
         self.update_actions()
 
+    def preview_image(self, key):
+        if key in DISPLAY_KEYS and getattr(self, key + 'PreviewModeComboBox').currentIndex() == 0:
+            return self.source_images.get(key, self.images[key])
+        return self.images[key]
+
+    def arrange_previews(self):
+        # Size the four viewports from the grid, independently of the displayed images.
+        layout = self.dmdPreviewLayout
+        border = 2 * self.dmdPreviewLabel.frameWidth()
+        # The layout's geometry may be invalid between successive pattern loads.
+        card = self.dmdPreviewCard.contentsRect().size().boundedTo(self.ccdPreviewCard.contentsRect().size())
+        margins = layout.contentsMargins()
+        area = card - QtCore.QSize(margins.left() + margins.right() + layout.spacing()
+                                  + self.dmdControlsWidget.width() + border,
+                                  margins.top() + margins.bottom() + border)
+        if area.isEmpty() or not self.previewPage.isVisible():
+            return False
+        wide = area.width() >= 390
+        if area == getattr(self, '_preview_layout', None):
+            return False
+        self._preview_layout = area
+        keys = (*DISPLAY_KEYS, 'ccd')
+        for key in keys:
+            info = getattr(self, key + 'InfoLayout')
+            info.setDirection(QtWidgets.QBoxLayout.LeftToRight if wide else QtWidgets.QBoxLayout.TopToBottom)
+        # Reserve the same caption space for all panels, including the idle CCD.
+        captions = max(getattr(self, key + 'HeaderLayout').sizeHint().height()
+                       + getattr(self, key + 'InfoLayout').sizeHint().height()
+                       + 2 * getattr(self, key + 'ImageLayout').spacing() for key in keys)
+        frame_height = max(self.dmdPreviewLabel.minimumHeight(), area.height() - captions + border)
+        for key in keys:
+            getattr(self, key + 'PreviewLabel').setMaximumSize(area.width()+border, frame_height)
+            getattr(self, key + 'PreviewLayout').activate()
+        return True
+
     def refresh_preview(self, key, *_):
+        if key != 'ccd' and self.arrange_previews():
+            key = None
+        if key is None:
+            for device in self.images:
+                self.paint_preview(device)
+        else:
+            self.paint_preview(key)
+
+    def paint_preview(self, key):
         if key == 'ccd' and self.camera_preview_packet is not None:
             if self.mainTabWidget.currentWidget() is not self.previewPage:
                 return
@@ -1345,24 +1426,27 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.ccdPreviewLabel.setPixmap(pixmap)
                 return
         if key in self.images:
-            image = self.images[key]
-            if key in DISPLAY_KEYS and getattr(self, key + 'PreviewModeComboBox').currentIndex() == 0:
-                image = self.source_images.get(key, image)
-            set_preview(getattr(self, key + 'PreviewLabel'), image,
+            set_preview(getattr(self, key + 'PreviewLabel'), self.preview_image(key),
                         key == 'ccd' or getattr(self, key + 'ZoomComboBox').currentIndex() == 0)
 
     def refresh_all_previews(self):
-        for key in self.images:
-            self.refresh_preview(key)
+        self.refresh_preview(None)
+
+    def page_changed(self, index):
+        if self.mainTabWidget.widget(index) is self.previewPage:
+            self.refresh_preview('ccd')
+            self.resize_timer.start(0)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if hasattr(self, 'resize_timer'):
             box = QtWidgets.QBoxLayout
+            for key in (*DISPLAY_KEYS, 'ccd'):
+                getattr(self, key + 'ControlsLayout').setSpacing(2 if event.size().height() < 700 else 6)
+            required = self.captureOptionsLayout.minimumSize().width() + self.runButtonsLayout.minimumSize().width()
+            self.previewToolbarLayout.setDirection(box.LeftToRight if self.width() >= required + 40 else box.TopToBottom)
             compact = self.width() < 1160
-            direction = box.TopToBottom if compact else box.LeftToRight
-            if self.previewToolbarLayout.direction() != direction:
-                self.previewToolbarLayout.setDirection(direction)
+            if compact != (event.oldSize().width() < 1160) or not event.oldSize().isValid():
                 for row, (position, section) in enumerate(self.device_sections):
                     self.deviceConfigurationGrid.removeWidget(section)
                     cell = (row, 0, 1, 2) if compact else position
@@ -1374,6 +1458,7 @@ class MainWindow(QtWidgets.QMainWindow):
         busy = self.connected or self.camera is not None or self.disconnecting or transferring or bool(self.devices)
         running = any(timer.isActive() for timer in self.timers.values())
         waiting = self.connected and self.settings and self.device_enabled('ccd', self.settings) and (not self.camera_ready or not self.received_frames)
+        self.sessionFields.setEnabled(not busy and not self.automation_active)
         self.configurationScrollContents.setEnabled(not busy)
         self.loadConfigurationButton.setEnabled(not busy)
         self.enumerateDevicesButton.setEnabled(not busy)
@@ -1413,9 +1498,12 @@ class MainWindow(QtWidgets.QMainWindow):
             for suffix in ('PlayButton', 'PreviousButton', 'NextButton', 'FrameSpinBox'):
                 getattr(self, key + suffix).setEnabled(usable and key not in self.linked_displays and not (capturing and suffix == 'PlayButton'))
             getattr(self, key + 'PauseButton').setEnabled((running or (key == 'dmd' and network is not None and network_ready)) and usable)
+        binary = self.dmdPixelModeComboBox.currentText() == '1 位二值'
         for key in DISPLAY_KEYS:
-            for axis in ('X','Y'):
-                getattr(self, key + 'Offset' + axis + 'SpinBox').setEnabled(self.transform_editable(key))
+            editable = self.transform_editable(key)
+            for suffix in PANEL_FIELDS:
+                allow = not (key == 'dmd' and binary and suffix == 'FadeSpinBox')
+                getattr(self, key + suffix).setEnabled(editable and allow)
         editable = not capturing and not self.disconnecting and not transferring and not self.toupcam.switching
         self.ccdDetailStreamGroupBox.setEnabled(self.camera_ready and not self.disconnecting and not self.automation_active)
         switchable = (editable and not self.recording and not self.recording_pending

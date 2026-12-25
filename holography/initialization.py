@@ -9,6 +9,7 @@ import math
 import torch
 import torch.nn.functional as F
 from .metrics import amplitude_loss
+from .target import image_slices
 
 
 def phase_to_gray(model, relative_phase, key):
@@ -37,7 +38,9 @@ def initialize_controls(model, target, emit=None):
         controls[key] = phase_to_gray(model, phase, key)
     def native():
         return {key: model.native_gray(value, key) for key, value in controls.items()}
-    initial_loss = float(amplitude_loss(model(native()), target))
+    rows, cols = image_slices(config)
+    reference = target[..., rows, cols]
+    initial_loss = float(amplitude_loss(model(native())[..., rows, cols], reference))
     info = {'method': config.initialization, 'range_rad': config.init_range_rad,
             'initial_loss': initial_loss, 'selected_loss': initial_loss,
             'selected_iteration': 0, 'iterations': 0}
@@ -46,9 +49,15 @@ def initialize_controls(model, target, emit=None):
 
     # Define the target in physical coordinates on the propagation plane.
     # Preserve the unconstrained field outside the target rectangle.
-    extent = target.new_tensor([config.target_width_um/2, config.target_height_um/2])
+    extent = target.new_tensor(config.output_extent()) / 2
     target_grid = model.xy / extent
     mask = (target_grid.abs() <= 1).all(-1)[:, None]
+    if config.native_image and config.image_region == 'center':
+        # Match the exact pixel edges used by Adam, including odd-sized margins.
+        width, height = config.output_width, config.output_height
+        low = target.new_tensor([2*cols.start/width-1, 2*rows.start/height-1])
+        high = target.new_tensor([2*cols.stop/width-1, 2*rows.stop/height-1])
+        mask = ((target_grid >= low) & (target_grid < high)).all(-1)[:, None]
     intensity = F.grid_sample(target, target_grid, mode='bilinear',
                               padding_mode='border', align_corners=False)
     if not mask.any() or float(intensity[mask].sum()) <= 0:
@@ -93,7 +102,7 @@ def initialize_controls(model, target, emit=None):
             back = back * model.transmission(maps[key], key).conj()
             if key == 'slm2' and model.transfer is not None:
                 back = model.transfer.adjoint(back)
-        loss = float(amplitude_loss(model(native()), target))
+        loss = float(amplitude_loss(model(native())[..., rows, cols], reference))
         if not math.isfinite(loss):
             raise ValueError('GS 初始化出现非有限误差，请检查光路和采样参数。')
         if loss < best_loss:

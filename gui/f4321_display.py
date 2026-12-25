@@ -2,11 +2,10 @@
 from pathlib import Path
 import tempfile
 
-from PIL import Image
-
 from ..devices.zkwx_slm.sdk import Monitor
 from ..utils.dmd_images import DmdImageOptions, prepare_image
 from ..utils.image_transforms import ImageTransform
+from ..utils.panel_fill import PanelFill
 from .configuration import input_path
 from .image_sequence import verify_frame
 
@@ -55,6 +54,7 @@ class F4321DisplayAdapter:
     def reload(self, settings, cancel=None):
         options = DmdImageOptions.from_settings(settings)
         transform = ImageTransform.from_settings(settings, 'dmd')
+        fill = PanelFill.from_settings(settings, 'dmd')
         if options.pixel_mode not in ('gray8', 'binary1'):
             raise ValueError('F4321 输入请选择“8 位灰度”或“1 位二值”。')
         if self.display is None:
@@ -80,12 +80,12 @@ class F4321DisplayAdapter:
             except Exception as exc:
                 raise ValueError(f'F4321 第 {index+1} 张（{path.name}）读取失败：{exc}') from exc
             with prepare_image(path, options) as converted:
-                with transform.apply_pil(converted) as image:
-                    if image.width > width or image.height > height:
-                        raise ValueError(f'{path.name} 变换后 {image.width}×{image.height} 超过 F4321 实际面板 {width}×{height}。')
-                    with Image.new(image.mode, (width, height), 0) as canvas:
-                        canvas.paste(image, ((width-image.width)//2 + offset[0], (height-image.height)//2 + offset[1]))
-                        canvas.save(Path(self.staging.name) / f'{index+1:08d}.bmp', format='BMP')
+                w, h = transform.output_size(converted.size)
+                if w > width or h > height:
+                    raise ValueError(f'{path.name} 变换后 {w}×{h} 超过 F4321 实际面板 {width}×{height}。')
+                origin = (width-w)//2 + offset[0], (height-h)//2 + offset[1]
+                with fill.canvas(converted, transform, (width, height), origin) as canvas:
+                    canvas.save(Path(self.staging.name) / f'{index+1:08d}.bmp', format='BMP')
         if self.controller is not None:
             self.controller.configure(exposure_us=settings['f4321ExposureSpinBox'],
                                       dark_us=settings['f4321DarkTimeSpinBox'])
@@ -93,7 +93,7 @@ class F4321DisplayAdapter:
                 len(self.paths), timeout=settings['f4321TimeoutSpinBox'], cancel=cancel)
         if source_signature != self._source_signature():
             raise ValueError('上传期间源图像发生变化，请重新上传。')
-        self.signature = (options, transform, offset, source_signature)
+        self.signature = (options, transform, offset, fill, source_signature)
         self.settings = dict(settings)
         self.uploaded = True
 
@@ -103,7 +103,8 @@ class F4321DisplayAdapter:
     def show(self, path, settings):
         signature = (DmdImageOptions.from_settings(settings),
                      ImageTransform.from_settings(settings, 'dmd'),
-                     (settings.get('dmdOffsetXSpinBox', 0), settings.get('dmdOffsetYSpinBox', 0)), self._source_signature())
+                     (settings.get('dmdOffsetXSpinBox', 0), settings.get('dmdOffsetYSpinBox', 0)),
+                     PanelFill.from_settings(settings, 'dmd'), self._source_signature())
         if not self.ready or signature != self.signature:
             raise ValueError('F4321 缓存与当前输入不一致，请暂停并重新上传。')
         index = self.paths.index(path)

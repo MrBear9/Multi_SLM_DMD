@@ -145,7 +145,7 @@ class ZhongkeOffsetTests(unittest.TestCase):
                     for _ in range(api._MAX_CANVAS_FILES):
                         api.show(source, monitor, 16, 1, 0)
                     self.assertEqual(len(locked), api._MAX_CANVAS_FILES)
-                    with self.assertRaisesRegex(RuntimeError, 'Reconnect SLM1'):
+                    with self.assertRaisesRegex(RuntimeError, 'Reconnect the Zhongke Weixing SLM'):
                         api.show(source, monitor, 16, 1, 0)
                     self.assertEqual(api.dll.Timeout_ShowImageFromFilePath.call_count,
                                      api._MAX_CANVAS_FILES)
@@ -198,10 +198,10 @@ class ZhongkeOffsetTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / 'phase.bmp'
             Image.new('L', (432, 432), color=127).save(source)
-            adapter = DisplayAdapter('slm1', {}, [source], demo=True)
+            adapter = DisplayAdapter('slm2', {}, [source], demo=True)
             self.assertEqual(adapter.geometry[2:], (1920, 1080))
-            adapter.show(source, {'slm1OffsetXSpinBox': 744, 'slm1OffsetYSpinBox': 324})
-            adapter.show(source, {'slm1OffsetXSpinBox': 745})
+            adapter.show(source, {'slm2OffsetXSpinBox': 744, 'slm2OffsetYSpinBox': 324})
+            adapter.show(source, {'slm2OffsetXSpinBox': 745})
             adapter.close()
 
     def test_sdk_void_binding_matches_vendor_manual(self):

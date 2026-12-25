@@ -6,6 +6,7 @@ import numpy as np
 from PIL import Image
 import torch
 from .metrics import amplitude_loss
+from .target import image_slices
 
 
 def snapshot(model):
@@ -50,6 +51,7 @@ class ModelTrainer:
         self.train=[];self.validation=[];self.holdout=[];self.version=0;self.attempt=0
         self.current_path=config.model_path
         self.device=next(model.parameters()).device
+        self.rows, self.cols = image_slices(config)
 
     def collect(self):
         """Separate phase patterns, not repeated frames, define the splits."""
@@ -80,9 +82,13 @@ class ModelTrainer:
         observed=torch.from_numpy(np.load(folder/'observed.npy',allow_pickle=False))[None,None].to(self.device)
         return gray,observed
 
+    def measurement_loss(self, gray, observed):
+        predicted = self.model(gray)
+        return amplitude_loss(predicted[..., self.rows, self.cols], observed[..., self.rows, self.cols])
+
     @torch.no_grad()
     def evaluate(self,names):
-        return float(np.mean([float(amplitude_loss(self.model(g),o)) for g,o in (self.sample(n) for n in names)]))
+        return float(np.mean([float(self.measurement_loss(*self.sample(name))) for name in names]))
 
     def add(self,name):
         if not self.validation: return
@@ -115,7 +121,8 @@ class ModelTrainer:
                 total=0.
                 for name in self.train:
                     gray,observed=self.sample(name)
-                    optimizer.zero_grad();loss=amplitude_loss(m(gray),observed)+m.regularization()
+                    optimizer.zero_grad()
+                    loss = self.measurement_loss(gray, observed) + m.regularization()
                     if not torch.isfinite(loss): raise ValueError('模型训练出现非有限损失。')
                     loss.backward();torch.nn.utils.clip_grad_norm_(m.parameters(),1.);optimizer.step()
                     total+=float(loss.detach())

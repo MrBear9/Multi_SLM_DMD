@@ -1102,14 +1102,26 @@ QPlainTextEdit {background:#17253a;color:#e1eeff;border:none;border-radius:6px;p
                 </item>
                </layout>
               </item>
-              <item row="2" column="0">
+              <item row="2" column="0" colspan="2">
+               <layout class="QHBoxLayout" name="imageRegionRow">
+                <item><widget class="QLabel" name="imageRegionLabel"><property name="text"><string>重建范围</string></property></widget></item>
+                <item><widget class="QComboBox" name="imageRegionComboBox">
+                 <item><property name="text"><string>整图 · 原图尺寸</string></property></item>
+                 <item><property name="text"><string>中心 ROI</string></property></item>
+                 <item><property name="text"><string>使用光路设置尺寸</string></property></item>
+                </widget></item>
+                <item><widget class="QSpinBox" name="direct_roi_width"><property name="prefix"><string>宽 </string></property><property name="minimum"><number>1</number></property><property name="maximum"><number>4096</number></property></widget></item>
+                <item><widget class="QSpinBox" name="direct_roi_height"><property name="prefix"><string>高 </string></property><property name="minimum"><number>1</number></property><property name="maximum"><number>4096</number></property></widget></item>
+               </layout>
+              </item>
+              <item row="3" column="0">
                <widget class="QLabel" name="targetFitModeComboBoxCaption">
                 <property name="text">
                  <string>图像适配</string>
                 </property>
                </widget>
               </item>
-              <item row="2" column="1">
+              <item row="3" column="1">
                <widget class="QComboBox" name="targetFitModeComboBox">
                 <property name="toolTip">
                  <string>参数将保存到当前任务；修改光路与成像参数后需重新核验几何映射。</string>
@@ -1131,7 +1143,7 @@ QPlainTextEdit {background:#17253a;color:#e1eeff;border:none;border-radius:6px;p
                 </item>
                </widget>
               </item>
-              <item row="3" column="0" colspan="2">
+              <item row="4" column="0" colspan="2">
                <widget class="QLabel" name="inputImageSizeDisplay">
                 <property name="text">
                  <string />
@@ -1901,56 +1913,6 @@ QPlainTextEdit {background:#17253a;color:#e1eeff;border:none;border-radius:6px;p
                 </property>
                 <property name="checked">
                  <bool>true</bool>
-                </property>
-               </widget>
-              </item>
-              <item row="3" column="0" colspan="2">
-               <widget class="QCheckBox" name="direct_center_roi">
-                <property name="text">
-                 <string>中心 ROI</string>
-                </property>
-                <property name="toolTip">
-                 <string>原图居中裁剪，外围补零。全屏传播，仅在 ROI 内计算损失。</string>
-                </property>
-               </widget>
-              </item>
-              <item row="4" column="0">
-               <widget class="QLabel" name="directRoiWidthLabel">
-                <property name="text">
-                 <string>ROI 宽 / px</string>
-                </property>
-               </widget>
-              </item>
-              <item row="4" column="1">
-               <widget class="QSpinBox" name="direct_roi_width">
-                <property name="minimum">
-                 <number>1</number>
-                </property>
-                <property name="maximum">
-                 <number>1920</number>
-                </property>
-                <property name="value">
-                 <number>1600</number>
-                </property>
-               </widget>
-              </item>
-              <item row="5" column="0">
-               <widget class="QLabel" name="directRoiHeightLabel">
-                <property name="text">
-                 <string>ROI 高 / px</string>
-                </property>
-               </widget>
-              </item>
-              <item row="5" column="1">
-               <widget class="QSpinBox" name="direct_roi_height">
-                <property name="minimum">
-                 <number>1</number>
-                </property>
-                <property name="maximum">
-                 <number>1080</number>
-                </property>
-                <property name="value">
-                 <number>880</number>
                 </property>
                </widget>
               </item>
@@ -4446,117 +4408,6 @@ QFrame[deviceSection="true"] {border:none;border-radius:0;border-top:1px solid #
               </property>
              </widget>
             </item>
-            <item row="2" column="0" colspan="3">
-             <widget class="QCheckBox" name="stage_exposure_enabled">
-              <property name="text">
-               <string>按阶段固定曝光</string>
-              </property>
-              <property name="toolTip">
-               <string>勾选后：几何标定采用标定曝光，模型标定/相机回环采用重建曝光。任务结束恢复原曝光。未勾选时使用主界面当前固定曝光。</string>
-              </property>
-             </widget>
-            </item>
-            <item row="2" column="3" colspan="3">
-             <widget class="QPushButton" name="applyPreviewExposureButton">
-              <property name="text">
-               <string>应用重建预览曝光</string>
-              </property>
-              <property name="toolTip">
-               <string>仅任务空闲时应用，关闭自动曝光。</string>
-              </property>
-              <property name="autoDefault">
-               <bool>false</bool>
-              </property>
-             </widget>
-            </item>
-            <item row="3" column="0">
-             <widget class="QLabel" name="geometry_exposure_usLabel">
-              <property name="text">
-               <string>几何标定曝光 / μs</string>
-              </property>
-             </widget>
-            </item>
-            <item row="3" column="1" colspan="2">
-             <widget class="QDoubleSpinBox" name="geometry_exposure_us">
-              <property name="decimals">
-               <number>3</number>
-              </property>
-              <property name="minimum">
-               <double>0.001</double>
-              </property>
-              <property name="maximum">
-               <double>150000000</double>
-              </property>
-              <property name="value">
-               <double>150</double>
-              </property>
-              <property name="keyboardTracking">
-               <bool>false</bool>
-              </property>
-             </widget>
-            </item>
-            <item row="3" column="3" colspan="3">
-             <widget class="QPushButton" name="readGeometryExposureButton">
-              <property name="text">
-               <string>读取当前曝光</string>
-              </property>
-              <property name="toolTip">
-               <string>从相机 SDK 读取最近报告的曝光值，仅填写参数。</string>
-              </property>
-              <property name="autoDefault">
-               <bool>false</bool>
-              </property>
-             </widget>
-            </item>
-            <item row="4" column="0">
-             <widget class="QLabel" name="reconstruction_exposure_usLabel">
-              <property name="text">
-               <string>重建与回环曝光 / μs</string>
-              </property>
-             </widget>
-            </item>
-            <item row="4" column="1" colspan="2">
-             <widget class="QDoubleSpinBox" name="reconstruction_exposure_us">
-              <property name="decimals">
-               <number>3</number>
-              </property>
-              <property name="minimum">
-               <double>0.001</double>
-              </property>
-              <property name="maximum">
-               <double>150000000</double>
-              </property>
-              <property name="value">
-               <double>10000</double>
-              </property>
-              <property name="keyboardTracking">
-               <bool>false</bool>
-              </property>
-             </widget>
-            </item>
-            <item row="4" column="3" colspan="3">
-             <widget class="QPushButton" name="readReconstructionExposureButton">
-              <property name="text">
-               <string>读取当前曝光</string>
-              </property>
-              <property name="toolTip">
-               <string>从相机 SDK 读取最近报告的曝光值，仅填写参数。</string>
-              </property>
-              <property name="autoDefault">
-               <bool>false</bool>
-              </property>
-             </widget>
-            </item>
-            <item row="5" column="0" colspan="6">
-             <widget class="QLabel" name="exposureStageNote">
-              <property name="text">
-               <string>先在重建预览中调好亮度，再读取曝光并固定用于回环；运行中不自动调曝光。</string>
-              </property>
-              <property name="wordWrap">
-               <bool>true</bool>
-              </property>
-             </widget>
-            </item>
            </layout>
            <property name="title">
             <string>现有采集参数</string>
@@ -5350,6 +5201,7 @@ QLabel#measuredCenter,QLabel#measuredPitch,QLabel#measuredOrientation,QLabel#mea
             </item>
             <item row="21" column="0">
              <widget class="QSpinBox" name="feedback_every">
+              <property name="enabled"><bool>false</bool></property>
               <property name="minimum">
                <number>1</number>
               </property>

@@ -1,14 +1,20 @@
 """One-shot DMD imaging test on the existing live camera/display bridge."""
+from dataclasses import replace
+
+import cv2
 from PIL import Image
 
 from .holography_hardware import CaptureTask
 from ..holography.acquisition import sync_levels
-from ..holography.alignment import dmd_array
+from ..holography.alignment import detect_reference, dmd_array, dmd_reference_quad
 from ..holography.dmd_imaging import focal_length, lens, sharpness, thumbnail, tune
 from ..holography.geometry_exposure import prepare_exposure, verify_locked_exposure
 
 
 class DmdImagingTask(CaptureTask):
+    assisted = True
+    reference = None
+
     def display(self, **images):
         paths = {}
         for key, image in images.items():
@@ -36,12 +42,14 @@ class DmdImagingTask(CaptureTask):
 
     def scan(self):
         c = self.config
-        nominal = focal_length(c)
         pattern = Image.fromarray(dmd_array(c.align_dmd_width, c.align_dmd_height))
-        panels = dict(dmd=pattern, slm2=Image.fromarray(lens(c, nominal)))
-        if 'slm1' in self.io('panels', None):
-            # HardwareBridge zero-fills the rest of the physical panel.
-            panels['slm1'] = Image.new('L', (1, 1))
+        panels = {'dmd':pattern}
+        for key in self.io('panels', None):
+            if key in ('slm1','slm2'):
+                panels[key] = Image.new('L', (1, 1))
+        if self.assisted:
+            nominal = focal_length(c)
+            panels['slm2'] = Image.fromarray(lens(c, nominal))
         self.display(**panels)
 
         def lock(value):
@@ -54,7 +62,7 @@ class DmdImagingTask(CaptureTask):
             actual = lock(value)
             return self.capture(actual), actual
 
-        initial = c.exposure_for(self.settings['ccdExposureSpinBox'])
+        initial = self.settings['ccdExposureSpinBox']
         limits = self.payload.get('exposure_range')
         if c.geometry_auto_exposure and limits:
             self.progress.emit('正在测量 DMD 点阵曝光…')
@@ -65,17 +73,36 @@ class DmdImagingTask(CaptureTask):
         else:
             exposure = lock(initial)
         self.display(dmd=Image.new('L', pattern.size))
-        dark = thumbnail(self.capture(exposure))
+        background = self.capture(exposure)
         self.display(dmd=pattern)
-        current = nominal
+        if not self.assisted:
+            self.measure_reference(self.capture(exposure),background)
+            return None, ''
+        dark = thumbnail(background)
+        current, raw = nominal, None
 
         def measure(f):
-            nonlocal current
+            nonlocal current, raw
             self.progress.emit(f'SLM2 微调中    焦距 {f:.3f} mm')
             if current != f:
                 self.display(slm2=Image.fromarray(lens(c, f)))
                 current = f
-            image = thumbnail(self.capture(exposure))
+            raw = self.capture(exposure)
+            image = thumbnail(raw)
             return sharpness(image, dark, c.camera_white)
 
-        return tune(c, measure)
+        best,warning = tune(c, measure)
+        # tune() ends with a fresh capture at the selected focus.
+        try:
+            self.measure_reference(raw,background)
+        except (ValueError,cv2.error):
+            warning = warning or '未识别完整点阵，DMD 框未更新'
+        return best,warning
+
+    def measure_reference(self, raw, background):
+        probe = replace(self.config,array_count=81,geometry_search_roi={},geometry_spot_max_fwhm=0.)
+        grid = detect_reference(raw,background,None,probe)
+        quad = dmd_reference_quad(grid)
+        if quad is None:
+            raise ValueError('DMD 点阵形变过大，无法可靠估算边界。')
+        self.reference = quad,grid[4,4].tolist(),list(raw.shape[:2])

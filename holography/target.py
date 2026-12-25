@@ -1,7 +1,39 @@
 """Image fitting in physical coordinates, shared by the UI and optimizer."""
+from dataclasses import replace
+
 import cv2
 import numpy as np
 from PIL import Image
+
+
+def image_job(config):
+    """Resolve an imported image without changing the shared optical setup."""
+    if not (config.native_image or config.operation == 'direct' and config.image_region != 'configured'):
+        return config
+    from .direct_plan import phase_shape
+    if not config.target:
+        raise ValueError('请选择目标图像。')
+    try:
+        with Image.open(config.target) as image:
+            width, height = image.size
+    except OSError as exc:
+        raise ValueError(f'无法读取目标图像：{config.target}') from exc
+    rw, rh = (config.direct_roi_width, config.direct_roi_height) if config.image_region == 'center' else (width, height)
+    if not (0 < rw <= width and 0 < rh <= height):
+        raise ValueError(f'中心 ROI {rw}×{rh} 超出原图 {width}×{height}，请调整宽高。')
+    if config.operation == 'direct':
+        ph, pw = phase_shape(config)
+        if rw > pw or rh > ph:
+            raise ValueError(f'重建范围 {rw}×{rh} 超出相位面 {pw}×{ph}，请选择中心 ROI 或扩大相位面。')
+        return replace(config, direct_center_roi=(rw, rh) != (pw, ph), direct_roi_width=rw, direct_roi_height=rh)
+    return replace(config, output_width=width, output_height=height)
+
+
+def image_slices(config):
+    if config.native_image and config.image_region == 'center':
+        from .direct_plan import center_slices
+        return center_slices((config.output_height, config.output_width), (config.direct_roi_height, config.direct_roi_width))
+    return slice(None), slice(None)
 
 
 def prepare_target(config):
@@ -25,6 +57,15 @@ def prepare_target(config):
         return mask.astype(np.float32)
     with Image.open(config.target) as image:
         source = np.asarray(image.convert('L'), dtype=np.float32) / 255.
+    if config.native_image:
+        if source.shape != (config.output_height, config.output_width):
+            raise ValueError('原图尺寸已变化，请重新载入。')
+        if config.image_region == 'center':
+            area = image_slices(config)
+            plane = np.zeros_like(source)
+            plane[area] = source[area]
+            return plane
+        return source
     h, w = source.shape
     width, height = config.target_width_um, config.target_height_um
     nx, ny = config.output_width, config.output_height

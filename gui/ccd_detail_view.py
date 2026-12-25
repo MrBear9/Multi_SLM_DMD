@@ -180,10 +180,42 @@ class CcdDetailView(QtWidgets.QGraphicsView):
         self.centerOn(bounds.center())
         self.viewChanged.emit()
 
+    def draw_region_labels(self, painter, labels):
+        painter.resetTransform()
+        painter.setClipping(False)
+        bounds = self.viewport().rect().adjusted(3,3,-3,-3)
+        metrics = painter.fontMetrics()
+        height = metrics.height()+4
+        occupied = []
+        for polygon,color,text in labels:
+            box = polygon.boundingRect().toAlignedRect()
+            if not box.intersects(bounds):
+                continue
+            width = metrics.horizontalAdvance(text)+12
+            right = text.endswith('SLM2')
+            bottom = text.endswith('DMD')
+            corner = box.bottomLeft() if bottom else box.topRight() if right else box.topLeft()
+            anchor = min(polygon,key=lambda p:(p.toPoint()-corner).manhattanLength()).toPoint()
+            x = anchor.x()-width if right else anchor.x()
+            y = anchor.y()+4 if bottom else anchor.y()-height-4
+            x = max(bounds.left(),min(x,bounds.right()-width))
+            y = max(bounds.top(),min(y,bounds.bottom()-height))
+            # Keep labels upright and separate even for perfectly coincident outlines.
+            for i in range(2*(bounds.height()//(height+2)+1)):
+                offset = ((i+1)//2)*(height+2)*(1 if i%2 else -1)
+                rect = QtCore.QRect(x,y+offset,width,height)
+                if bounds.contains(rect) and not any(rect.intersects(other) for other in occupied):
+                    occupied.append(rect)
+                    painter.fillRect(rect,QtGui.QColor(5,15,30,220))
+                    painter.setPen(QtGui.QColor(color))
+                    painter.drawText(rect,QtCore.Qt.AlignCenter,text)
+                    break
+
     def draw_calibration(self, painter, labels=False):
         painter.save()
         painter.setClipRect(self.sceneRect())
         painter.setBrush(QtCore.Qt.NoBrush)
+        captions = []
         for points, color, style, label in self.calibration_polygons:
             polygon = QtGui.QPolygonF([QtCore.QPointF(*p) for p in points])
             pen = QtGui.QPen(QtGui.QColor(color), 2, style)
@@ -191,14 +223,11 @@ class CcdDetailView(QtWidgets.QGraphicsView):
             painter.setPen(pen)
             painter.drawPolygon(polygon)
             if labels:
-                painter.save()
-                painter.setClipping(False)
-                anchor = self.mapFromScene(polygon[0])
-                painter.resetTransform()
-                painter.drawText(max(4,anchor.x()),max(18,anchor.y()-8),label)
-                painter.restore()
+                captions.append((painter.transform().map(polygon),color,label))
         if labels and self.calibration_axes:
             draw_calibration_axes(painter,self.calibration_axes)
+        if captions:
+            self.draw_region_labels(painter,captions)
         painter.restore()
 
     def _handles(self):

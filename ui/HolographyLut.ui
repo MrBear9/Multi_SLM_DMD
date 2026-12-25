@@ -220,7 +220,7 @@
       <item row="3" column="0" colspan="2">
        <widget class="QLabel" name="lutMethodNote">
         <property name="text">
-         <string>载频 X/Y 均为 0：从首帧自动选择并锁定；也可手动填写。扫描固定曝光，使用“成像与采集”中的等待/平均帧数；启用分阶段曝光时使用几何标定曝光。正反扫描验证通过后仍需手动应用。</string>
+         <string>载频 X/Y 均为 0：从首帧自动选择并锁定；也可手动填写。扫描固定曝光，使用“成像与采集”中的等待/平均帧数；预检从 CCD 当前曝光开始。正反扫描验证通过后仍需手动应用。</string>
         </property>
         <property name="wordWrap">
          <bool>true</bool>

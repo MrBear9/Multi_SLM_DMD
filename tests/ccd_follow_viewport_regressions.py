@@ -91,10 +91,15 @@ class FollowTests(unittest.TestCase):
         v=CcdDetailView();v.resize(420,320);v.show()
         try:
             raw=np.full((700,900),1000,np.uint16);raw[0,0]=4000
-            v.set_image(camera_qimage(raw),ImageTransform());v.set_zoom(2);v.centerOn(400,300)
-            self.app.processEvents();packet=(raw,{},None)
-            actual=DetailViewport.capture(v,packet).render(packet,QtCore.QSize(300,200))
-            self.assertEqual(actual.pixelColor(actual.width()//2,actual.height()//2).red(),63)
+            # The range comes from the camera or the dtype, never the brightest pixel.
+            for metadata,expected in (({},4),({'effective_bits':12},62)):
+                with self.subTest(metadata=metadata):
+                    full=camera_qimage(raw,metadata=metadata)
+                    self.assertEqual(full.pixelColor(400,300).red(),expected)
+                    v.set_image(full,ImageTransform());v.set_zoom(2);v.centerOn(400,300)
+                    self.app.processEvents();packet=(raw,metadata,None)
+                    actual=DetailViewport.capture(v,packet).render(packet,QtCore.QSize(300,200))
+                    self.assertEqual(actual.pixelColor(actual.width()//2,actual.height()//2).red(),expected)
         finally:v.close()
 
 

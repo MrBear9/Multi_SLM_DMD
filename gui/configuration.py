@@ -14,6 +14,7 @@ from ..utils.camera_settings import selected_camera
 
 DYNAMIC_CAMERA_FIELDS = {'toupcamDeviceComboBox', 'toupcamResolutionComboBox'}
 
+PANEL_FIELDS = ('OffsetXSpinBox', 'OffsetYSpinBox', 'BackgroundSpinBox', 'FadeSpinBox')
 SCHEMA_VERSION = 2
 EDITORS = (QtWidgets.QLineEdit, QtWidgets.QSpinBox, QtWidgets.QDoubleSpinBox,
            QtWidgets.QComboBox, QtWidgets.QCheckBox)
@@ -85,6 +86,8 @@ def apply_values(window, values):
     # Older configuration files predate the orientation controls.
     transform_suffixes = ('RotationSpinBox', 'HorizontalFlipCheckBox', 'VerticalFlipCheckBox')
     for name in controls:
+        if name.endswith(('BackgroundSpinBox', 'FadeSpinBox')):
+            values.setdefault(name, 0)
         if name.endswith(transform_suffixes):
             values.setdefault(name, 0.0 if name.endswith('RotationSpinBox') else False)
     for name, value in values.items():
@@ -106,7 +109,7 @@ def apply_values(window, values):
     # Apply a complete orientation together; changing one field must not send
     # an intermediate pattern while the rest of the document is being loaded.
     blockers = [QtCore.QSignalBlocker(w) for name, w in controls.items()
-                if name.endswith((*transform_suffixes, 'OffsetXSpinBox', 'OffsetYSpinBox')) or name.startswith('f4321')
+                if name.endswith((*transform_suffixes, *PANEL_FIELDS)) or name.startswith('f4321')
                 or name.startswith('toupcam') or name == 'ccdEnabledCheckBox'
                 or name in ('slmCaptureSourceComboBox', 'synchronizeDmdCcdCheckBox')
                 or name in ('dmdEnabledCheckBox', 'dmdPixelModeComboBox', 'dmdThresholdSpinBox',

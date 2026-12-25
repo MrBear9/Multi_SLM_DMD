@@ -211,7 +211,7 @@ def run_checkerboard(job,config,rpc,emit):
             (root/'exposure_preparation.json').write_text(json.dumps(records,indent=2),encoding='utf-8')
         limits=camera.get('exposure_range')
         if limits: limits=[limits[0],min(limits[1],config.capture_timeout*1e6/max(config.average_frames+config.discard_frames+2,1))]
-        exposure=prepare_exposure(auto_capture,[patterns[0]],exposure or config.exposure_for(camera.get('exposure',config.geometry_exposure_us)),
+        exposure=prepare_exposure(auto_capture,[patterns[0]],exposure or camera['exposure'],
             limits,config.camera_white,config.geometry_exposure_target,roi,record,config=config)
         emit('geometry_exposure_locked',exposure_us=exposure)
     measured=[]; raw_shape=None; stability=[]; repeat_reports=[]

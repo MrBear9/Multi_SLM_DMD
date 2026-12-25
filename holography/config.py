@@ -21,6 +21,7 @@ class HolographyConfig:
     direct_roi_width: int = 1600
     direct_roi_height: int = 880
     direct_distance_mm: float = 200.
+    image_region: str = 'configured'  # Preserve sampling in earlier jobs.
     target: str = ''
     target_kind: str = 'file'
     model_path: str = ''
@@ -134,9 +135,6 @@ class HolographyConfig:
     camera_flip_y: bool = False
     camera_dark: float = 0.
     camera_white: float = 255.
-    stage_exposure_enabled: bool = False
-    geometry_exposure_us: float = 150.
-    reconstruction_exposure_us: float = 10000.
     mapping_confirmed: bool = False
     settle_seconds: float = .5
     average_frames: int = 3
@@ -163,7 +161,7 @@ class HolographyConfig:
     @classmethod
     def defaults(cls, mode='slm1'):
         """Fresh hardware setup. from_dict keeps the historical missing-field defaults."""
-        config = cls(mode=mode, direct_center_roi=True, sizing_mode='reference', layered_sampling=True, auto_grid_size=True, slm1_distance_mm=200.,
+        config = cls(mode=mode, image_region='full', sizing_mode='reference', layered_sampling=True, auto_grid_size=True, slm1_distance_mm=200.,
                      output_width=640, output_height=640, checker_cell_px=32, geometry_method='dot_array')
         config.resolve_target_size()
         config.geometry_width_um, config.geometry_height_um = config.reference_size()
@@ -180,6 +178,8 @@ class HolographyConfig:
     @classmethod
     def from_dict(cls, values):
         data = dict(values)
+        for retired in ('stage_exposure_enabled', 'geometry_exposure_us', 'reconstruction_exposure_us'):
+            data.pop(retired, None)
         # Feedback now verifies every proposed update; old intervals cannot
         # re-enable extrapolation with a stale physical residual.
         data['feedback_every'] = 1
@@ -229,6 +229,17 @@ class HolographyConfig:
             self.target_width_um, self.target_height_um = w*self.reconstruction_scale, h*self.reconstruction_scale
         return self
 
+    @property
+    def native_image(self):
+        return (self.target_kind == 'file' and self.image_region in ('full', 'center')
+                and (self.operation == 'generate' or (self.operation == 'feedback' and not self.seed_result)))
+
+    def output_extent(self):
+        if self.native_image:
+            pitch = min(self.target_width_um / self.output_width, self.target_height_um / self.output_height)
+            return self.output_width * pitch, self.output_height * pitch
+        return self.target_width_um, self.target_height_um
+
     def probe_size(self):
         if self.geometry_independent_range:
             return self.geometry_width_um, self.geometry_height_um
@@ -238,11 +249,6 @@ class HolographyConfig:
     def prepares_exposure(self):
         return (self.lut_auto_exposure if self.operation == 'lut' else
                 self.operation in ('geometry','alignment') and self.geometry_auto_exposure)
-
-    def exposure_for(self, current):
-        if not self.stage_exposure_enabled:
-            return current
-        return self.geometry_exposure_us if self.operation in ('geometry','lut','alignment') else self.reconstruction_exposure_us
 
     def shape(self, key):
         return getattr(self, key + '_height'), getattr(self, key + '_width')
@@ -410,6 +416,8 @@ class HolographyConfig:
                 raise ValueError(f'{name} 需要布尔值。')
         if not .1 <= self.focus_tolerance_mm <= 100:
             raise ValueError('聚焦距离测试的误差阈值须为 0.1～100 mm。')
+        if self.image_region not in ('full', 'center', 'configured'):
+            raise ValueError('未知图像重建范围。')
         validate_settings(self)
         if self.operation == 'direct':
             from .direct_plan import sweep
@@ -490,7 +498,7 @@ class HolographyConfig:
                     'reference_physical_width_um', 'reference_physical_height_um', 'reconstruction_scale',
                     'sensor_pitch_x_um', 'sensor_pitch_y_um', 'binning_x', 'binning_y',
                     'relay_magnification', 'geometry_tolerance', 'geometry_width_um', 'geometry_height_um',
-                    'geometry_spot_stability', 'geometry_exposure_us', 'reconstruction_exposure_us'):
+                    'geometry_spot_stability'):
             if getattr(self, key) <= 0:
                 raise ValueError(key + ' 必须大于零。')
         if not 0 <= self.init_range_rad <= math.pi + 1e-6:
@@ -561,6 +569,10 @@ class HolographyConfig:
                  'slm1_distance_mm', 'slm2_distance_mm', 'inter_slm_mm', 'output_width', 'output_height',
                  'target_width_um', 'target_height_um')
         result = {key: getattr(self, key) for key in names}
+        extent = self.output_extent()
+        if self.native_image and not all(math.isclose(a, b) for a, b in
+                                         zip(extent, (self.target_width_um, self.target_height_um))):
+            result['output_extent_um'] = list(extent)
         if self.uses_layer_grids:
             del result['sampling_um']
             result['layer_sampling_um'] = [self.propagation_pitch(k) for k in self.active_slms]

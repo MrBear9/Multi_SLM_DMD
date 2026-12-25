@@ -105,7 +105,7 @@ def lock_array_exposure(config, job, folder, capture, patterns, emit):
         emit('log', message=f"预检 {item['exposure_us']:g} μs{note}，峰值 {peak:.1%}，近饱和 {clipped:.3%}。")
         (folder/'exposure_preparation.json').write_text(json.dumps(records,indent=2), encoding='utf-8')
     exposure = prepare_exposure(capture, patterns,
-        config.exposure_for(camera.get('exposure',config.geometry_exposure_us)), limits,
+        camera['exposure'], limits,
         config.camera_white,.65 if lut else config.geometry_exposure_target,config.lut_roi if lut else config.geometry_search_roi,
         record, purpose='lut' if lut else 'reference' if reference else 'array', config=config)
     label = 'LUT' if lut else 'DMD 基准和照明扫描' if reference else config.mode.upper()+' 点阵'

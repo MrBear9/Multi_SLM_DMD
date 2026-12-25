@@ -11,6 +11,7 @@ from typing import Any, NamedTuple
 from uuid import uuid4
 from ...utils.paths import PROJECT_ROOT
 from ...utils.image_transforms import ImageTransform
+from ...utils.panel_fill import PanelFill
 
 DEFAULT_INPUT = PROJECT_ROOT / "tools" / "slm1"
 
@@ -148,6 +149,7 @@ class ZhongkeTimeoutSDK:
         offset_x: int = 0,
         offset_y: int = 0,
         transform: ImageTransform | None = None,
+        fill: PanelFill = PanelFill(),
     ) -> None:
         """Display native pixels, optionally shifted from the panel centre.
 
@@ -166,8 +168,8 @@ class ZhongkeTimeoutSDK:
             canvas_origin(transform.output_size(image.size), monitor, offset_x, offset_y)
         output_path = path
         next_canvas = None
-        if offset_x or offset_y or not transform.is_identity:
-            with prepare_canvas(path, monitor, offset_x, offset_y, transform) as canvas:
+        if fill.enabled or offset_x or offset_y or not transform.is_identity:
+            with prepare_canvas(path, monitor, offset_x, offset_y, transform, fill) as canvas:
                 if getattr(self, "_canvas_directory", None) is None:
                     self._canvas_directory = tempfile.TemporaryDirectory(prefix="slm1_canvas_")
                 self._cleanup_canvases(getattr(self, "_active_canvas", None))

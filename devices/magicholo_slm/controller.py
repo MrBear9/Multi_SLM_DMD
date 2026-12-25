@@ -16,6 +16,7 @@ from .sdk import (
 )
 from ...utils.images import natural_image_key
 from ...utils.image_transforms import ImageTransform
+from ...utils.panel_fill import PanelFill
 
 
 def collect_images(input_path: Path, start_id: str | None, limit: int | None) -> list[Path]:
@@ -98,6 +99,7 @@ def prepare_canvas(
     origin: tuple[int, int],
     background: int,
     transform: ImageTransform | None = None,
+    fade: int = 0,
 ) -> bytes:
     with Image.open(path) as image:
         image.load()
@@ -107,12 +109,8 @@ def prepare_canvas(
         width, height = transform.output_size(image.size)
         if width > display.width or height > display.height:
             raise ValueError('The transformed MagicHolo image size exceeds the display.')
-        with transform.apply_pil(image, fill=background) as oriented:
-            with Image.new("L", (display.width, display.height), color=background) as canvas:
-                # PIL clips at the panel boundary and leaves exposed pixels at
-                # the configured background; never wrap or resample the phase.
-                canvas.paste(oriented, origin)
-                return canvas.tobytes()
+        with PanelFill(background, fade).canvas(image, transform, (display.width, display.height), origin) as canvas:
+            return canvas.tobytes()
 
 
 def print_displays(displays: list[SDKDisplay], selected: int | None = None) -> None:

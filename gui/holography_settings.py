@@ -10,7 +10,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 from ..holography.config import HolographyConfig
 from ..holography.geometry import observation_matrix, project, roi_info, signature, validate_profile, validate_pattern_profile
-from ..holography.target import prepare_target
+from ..holography.target import prepare_target, image_job
 from ..holography.camera import rectify
 
 
@@ -26,6 +26,7 @@ CONTROLS = {
     'geometry_assistance': ('geometryAssistanceComboBox', ('automatic','manual','on_failure')),
     'initialization': ('initialization', ('random','gs')),
     'target_kind': ('target_kind', ('file','cross','frame','asymmetric')),
+    'image_region': ('imageRegionComboBox', ('full','center','configured')),
     'target_fit': ('targetFitModeComboBox', ('contain','cover','stretch')),
     'reference_source': ('referenceSourceComboBox', ('slm','dmd','custom')),
     'sizing_mode': ('targetSizingModeComboBox', ('reference','manual')),
@@ -45,7 +46,7 @@ CONTROLS = {
     'geometry_pattern': ('geometryPatternComboBox', ('sequential','asymmetric')),
     'geometry_tolerance': ('geometryToleranceSpinBox', None),
 }
-STORED_FIELDS = {'sensor_pitch_y_um', 'geometry_search_roi', 'lut_profiles', 'lut_roi', 'geometry_method'}
+STORED_FIELDS = {'sensor_pitch_y_um', 'geometry_search_roi', 'lut_profiles', 'lut_roi', 'geometry_method', 'direct_center_roi'}
 CUSTOM_SIZE = ('reference_physical_width_um', 'reference_physical_height_um')
 
 
@@ -88,7 +89,7 @@ class HolographySettings(QtCore.QObject):
         for field in (u.direct_roi_width,u.direct_roi_height):
             field.setKeyboardTracking(False)
         for signal in (u.operation.currentIndexChanged,u.seed_result.textChanged,u.score_border_px.valueChanged,
-                       u.direct_full_panel.toggled,u.direct_center_roi.toggled,u.direct_distance_mm.valueChanged,
+                       u.direct_full_panel.toggled,u.direct_distance_mm.valueChanged,
                        u.direct_scan.toggled,u.direct_start_um.valueChanged,u.direct_stop_um.valueChanged,
                        u.direct_roi_width.valueChanged,u.direct_roi_height.valueChanged):
             signal.connect(self.roi_changed)
@@ -120,6 +121,7 @@ class HolographySettings(QtCore.QObject):
         for key, (name, choices) in CONTROLS.items():
             control = getattr(self.ui,name)
             result[key] = choices[control.currentIndex()] if choices else control.value()
+        result['direct_center_roi'] = self.legacy_center_roi if result['image_region'] == 'configured' else result['image_region'] == 'center'
         result.update(zip(CUSTOM_SIZE,self.custom_size_um))
         return result
 
@@ -128,6 +130,8 @@ class HolographySettings(QtCore.QObject):
         try:
             self.native_pitch = min(getattr(config, k+'_pitch_um') for k in config.active_slms)
             self.registration_frame = None
+            self.legacy_center_roi = config.direct_center_roi
+            self.legacy_direct_scope = config.operation == 'direct' and config.image_region == 'configured' and config.direct_full_panel
             self.saved_geometry_method = config.geometry_method
             self.aligned = {}
             self.profile = dict(config.geometry_profile)
@@ -152,6 +156,16 @@ class HolographySettings(QtCore.QObject):
 
     def changed(self, key=None):
         if self.loading or not hasattr(self.ui,'settings'):
+            return
+        if key == 'image_region':
+            if self.ui.task == 'direct' and self.ui.imageRegionComboBox.currentIndex() != 2:
+                self.legacy_direct_scope = False
+            if self.ui.imageRegionComboBox.currentIndex() == 1:
+                self.ui.targetDesignViewComboBox.setCurrentIndex(1)
+                if not self.ui.comparing:
+                    self.ui.previewTabs.setCurrentWidget(self.ui.targetPreviewGroup)
+            self.update_controls()
+            self.roi_changed()
             return
         u = self.ui
         self.loading = True
@@ -341,8 +355,20 @@ class HolographySettings(QtCore.QObject):
         for name in ('target','targetBrowse'):
             getattr(u,name).setVisible(file_target)
             getattr(u,name).setEnabled(file_target)
+        seeded = u.task == 'feedback' and bool(u.seed_result.text().strip()) and u.mode.currentIndex() != 2
+        imported = file_target and u.task in ('direct', 'generate', 'feedback') and not seeded
+        legacy_direct = u.task == 'direct' and self.legacy_direct_scope
+        u.imageRegionComboBox.setItemText(2, '沿用旧版尺寸' if legacy_direct else '使用光路设置尺寸')
+        u.direct_full_panel.setVisible(u.task == 'direct' and (u.imageRegionComboBox.currentIndex() != 2 or legacy_direct))
+        for field in (u.imageRegionLabel, u.imageRegionComboBox):
+            field.setVisible(imported)
+        roi = imported and u.imageRegionComboBox.currentIndex() == 1
+        for field in (u.direct_roi_width, u.direct_roi_height):
+            field.setVisible(roi)
+            field.setEnabled(roi)
         for field in (u.targetFitModeComboBox,u.targetFitModeComboBoxCaption):
-            field.setVisible(file_target and u.task!='direct')
+            field.setVisible(file_target and u.task!='direct' and not seeded and
+                             (not imported or u.imageRegionComboBox.currentIndex()==2))
         u.score_border_px.setVisible(bool(u.seed_result.text()) or u.task=='registration')
         u.score_border_pxLabel.setVisible(not u.score_border_px.isHidden())
         u.update_actions()
@@ -359,7 +385,7 @@ class HolographySettings(QtCore.QObject):
         with QtCore.QSignalBlocker(self.ui.magnificationSourceComboBox):
             self.ui.magnificationSourceComboBox.setCurrentIndex(0)
         self.ui.mapping_confirmed.setChecked(False)
-        self.ui.log.appendPlainText('两片补偿位置均已通过 81 点验证。第三页按 SLM2 显示，切换到单片可核对并应用对应标定。')
+        self.ui.log.appendPlainText('两片补偿位置均已通过 81 点验证。第三页叠加各设备 ROI，方向以 SLM2 为准，切换到单片可核对并应用对应标定。')
         self.changed()
 
     def profile_config(self):
@@ -384,8 +410,18 @@ class HolographySettings(QtCore.QObject):
         c = self.profile_config()
         # Opening point calibration from Direct-SGD must keep its physical ROI visible.
         if c.operation=='geometry' and self.ui.generationMethod.currentIndex()==1:
-            return replace(c,operation='direct')
+            c = replace(c,operation='direct')
+        if c.operation == 'direct' and c.image_region == 'full' and c.target:
+            return image_job(c)
+        if c.native_image and c.target:
+            return image_job(c)
         return c
+
+    def uses_native_preview(self):
+        u = self.ui
+        return (u.target_kind.currentIndex() == 0 and u.imageRegionComboBox.currentIndex() != 2
+                and (u.task == 'generate' or (u.task == 'feedback'
+                     and (u.mode.currentIndex() == 2 or not u.seed_result.text().strip()))))
 
     def preview_mapping(self):
         config = self.preview_config()
@@ -541,13 +577,32 @@ class HolographySettings(QtCore.QObject):
         if path:
             profile = json.loads(Path(path).read_text(encoding='utf-8'))
             if profile.get('kind') == 'dmd_slm_alignment':
-                mode = self.ui.values().mode
-                if mode == 'dual' or profile.get('status') != 'applied':
-                    raise ValueError('请选择单片 SLM，并载入已确认补偿的对准结果。')
+                if profile.get('status') != 'applied':
+                    raise ValueError('请载入已确认补偿的对准结果。')
+                config = self.ui.values().resolve_target_size()
+                mode = config.mode
                 layers = {key:profile['layers'][key].get('geometry') for key in ('slm1','slm2')}
-                for key,item in layers.items():
-                    if not item or item.get('alignment_layer') != key or item['signature']['mode'] != key:
-                        raise ValueError('该对准结果不包含完整的分阶段标定。')
+                staged = all(layers.values())
+                if staged:
+                    for key,item in layers.items():
+                        if item.get('alignment_layer') != key or item['signature']['mode'] != key:
+                            raise ValueError('对准结果中的 SLM 归属不一致。')
+                    # Older reports retained the DMD grid only in the capture directory.
+                    measurement = Path(path).parent/'captures'/'dmd_reference'/'measurement.json'
+                    if 'reference_quad_ccd_px' not in profile and measurement.is_file():
+                        from ..holography.alignment import dmd_reference_quad
+                        try:
+                            grid = np.asarray(json.loads(measurement.read_text(encoding='utf-8'))['centers_ccd_px'],float)
+                            if grid.shape == (9,9,2) and np.isfinite(grid).all() and np.allclose(grid[4,4],profile['reference_ccd_px']):
+                                profile.update(reference_quad_ccd_px=dmd_reference_quad(grid),raw_shape=layers['slm1']['raw_shape'])
+                        except (ValueError,KeyError,TypeError,OSError):
+                            pass
+                elif not all(profile['layers'][key].get('verified_quad_ccd_px') for key in layers):
+                    raise ValueError('该对准结果缺少完整的复拍边界。')
+                self.ui.controller.window.ccd_detail.geometry_overlay.alignment_applied(profile,config)
+                if mode == 'dual' or not staged:
+                    self.ui.log.appendPlainText('已载入对准参考框，第三页仅显示匹配的设备，未更改计算映射。')
+                    return
                 self.aligned = layers
                 profile = layers[mode]
             self.ui.select_task('registration' if profile.get('kind')=='target_registration' else 'geometry')
@@ -598,13 +653,29 @@ class HolographySettings(QtCore.QObject):
                 u.pixmaps.pop('adapted',None)
                 u.refresh_previews()
                 return
+            file_target = config.operation == 'direct' or config.target_kind == 'file'
+            if file_target:
+                config = image_job(config)
+                with Image.open(config.target) as image:
+                    width, height = image.size
+                    note = f'{width} × {height} px'
+                    image.thumbnail((1200,1200))
+                    pix = self.pixmap(np.asarray(image.convert('L')))
+                if (config.native_image or config.operation == 'direct') and config.image_region == 'center':
+                    rw, rh = config.direct_roi_width, config.direct_roi_height
+                    note += f' · 中心 ROI {rw} × {rh} px'
+                    painter = QtGui.QPainter(pix)
+                    painter.setPen(QtGui.QPen(QtGui.QColor('#00df92'), 2))
+                    painter.drawRect(QtCore.QRectF((width-rw)//2*pix.width()/width, (height-rh)//2*pix.height()/height,
+                                                   rw*pix.width()/width, rh*pix.height()/height))
+                    painter.end()
+                elif config.image_region == 'configured' and config.operation in ('generate','feedback') and not config.seed_result:
+                    note += f' · 光路输出 {config.output_width} × {config.output_height} px'
+                u.inputImageSizeDisplay.setText(note)
+                u.pixmaps['input'] = pix
             if config.operation == 'direct' or (config.operation == 'feedback' and config.seed_result):
                 from ..holography.direct_plan import direct_target,training_shape
                 from ..holography.target_registration import seed_record,seed_sampling,feedback_target
-                with Image.open(config.target) as image:
-                    u.inputImageSizeDisplay.setText(f'{image.width} × {image.height} px')
-                    image.thumbnail((1200,1200))
-                    u.pixmaps['input'] = self.pixmap(np.asarray(image.convert('L')))
                 if config.mode == 'dual':
                     raise ValueError('Direct-SGD 需要单片 SLM')
                 if config.operation == 'direct':
@@ -614,18 +685,16 @@ class HolographySettings(QtCore.QObject):
                     border,pitch = seed_sampling(config,source,data)
                     adapted,_ = feedback_target(config,direct_target(config.target,source)**2,
                                                training_shape(source),border,pitch)
+                    u.inputImageSizeDisplay.setText(note + ' · 评分范围沿用起始结果')
                 u.pixmaps['adapted'] = self.pixmap(adapted*255)
                 u.refresh_previews()
                 return
-            scale=min(1.,1200/max(config.output_width,config.output_height))
-            preview_config=replace(config,output_width=max(1,round(config.output_width*scale)),
-                                   output_height=max(1,round(config.output_height*scale)))
-            if config.target_kind=='file':
-                with Image.open(config.target) as image:
-                    u.inputImageSizeDisplay.setText(f'{image.width} × {image.height} px')
-                    image.thumbnail((1200,1200))
-                    u.pixmaps['input'] = self.pixmap(np.asarray(image.convert('L')))
-            else:
+            preview_config = config
+            if not config.native_image:
+                scale=min(1.,1200/max(config.output_width,config.output_height))
+                preview_config=replace(config,output_width=max(1,round(config.output_width*scale)),
+                                       output_height=max(1,round(config.output_height*scale)))
+            if not file_target:
                 u.inputImageSizeDisplay.setText(f'内置目标：{config.output_width} × {config.output_height} px')
                 u.pixmaps['input']=self.pixmap(prepare_target(preview_config)*255)
             u.pixmaps['adapted'] = self.pixmap(prepare_target(preview_config)*255)

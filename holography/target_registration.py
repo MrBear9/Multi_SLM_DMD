@@ -152,6 +152,11 @@ def training_quad(profile, config, *, notes=None):
         shape,roi,border = phase_shape(source),training_shape(source),config.score_border_px
         pitch = effective_pitch(source,data)
         distance = source.direct_distance_mm
+    elif config.native_image:
+        shape = config.output_height, config.output_width
+        roi = (config.direct_roi_height, config.direct_roi_width) if config.image_region == 'center' else shape
+        pitch = np.asarray(config.output_extent()) / shape[::-1]
+        border, distance = 0, None
     else:
         return None
     if distance is not None and not math.isclose(distance,getattr(config,config.mode+'_distance_mm'),abs_tol=.0005):

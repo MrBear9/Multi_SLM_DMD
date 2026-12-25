@@ -14,6 +14,7 @@ from .sdk import (
 )
 from ...utils.images import natural_image_key
 from ...utils.image_transforms import ImageTransform
+from ...utils.panel_fill import PanelFill
 
 
 def print_monitors(monitors: list[Monitor], selected_index: int | None = None) -> None:
@@ -135,20 +136,13 @@ def prepare_canvas(
     offset_x: int = 0,
     offset_y: int = 0,
     transform: ImageTransform | None = None,
+    fill: PanelFill = PanelFill(),
 ) -> Image.Image:
-    """Keep source grayscale values on a full-size black panel without resampling.
-
-    The caller owns the returned image. Keeping the whole panel covered also
-    clears pixels occupied by a previous placement when the offset changes.
-    Paste clips shifted pixels at panel edges; exposed pixels remain zero gray.
-    """
+    """Return a full-panel native-depth image owned by the caller."""
     with Image.open(path) as image:
         image.load()
         if image.mode not in {"1", "L", "I", "I;16"}:
             raise ValueError(f"Zhongke Weixing phase image must be single-channel grayscale: {path}")
         transform = transform or ImageTransform()
         origin = canvas_origin(transform.output_size(image.size), monitor, offset_x, offset_y)
-        with transform.apply_pil(image) as oriented:
-            canvas = Image.new(image.mode, (monitor.width, monitor.height), color=0)
-            canvas.paste(oriented, origin)
-            return canvas
+        return fill.canvas(image, transform, (monitor.width, monitor.height), origin)

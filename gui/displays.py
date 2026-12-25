@@ -9,6 +9,7 @@ from ..devices.zkwx_slm import controller as zkwx_images
 from ..devices.magicholo_slm import sdk as magic
 from ..devices.magicholo_slm import controller as magic_images
 from ..utils.image_transforms import ImageTransform
+from ..utils.panel_fill import PanelFill
 from ..utils.dmd_images import DmdImageOptions, prepare_image
 from .configuration import input_path, pil_image_qimage
 
@@ -110,14 +111,14 @@ class DisplayAdapter:
 
     def show(self, path, settings, *, calibration=False):
         transform = ImageTransform.from_settings(settings, self.key)
+        fill = PanelFill.from_settings(settings, self.key)
         if self.key == 'slm1':
             with Image.open(path) as image:
                 if not calibration:
                     self._slm_source_size(image.size, path)
                 origin = magic_images.canvas_origin(transform.output_size(image.size), self.display,
                     settings['slm1OffsetXSpinBox'], settings['slm1OffsetYSpinBox'])
-            data = magic_images.prepare_canvas(path, self.display, origin,
-                                               settings['slm1BackgroundSpinBox'], transform)
+            data = magic_images.prepare_canvas(path, self.display, origin, fill.gray, transform, fill.width)
             if not self.demo:
                 self.sdk.show_8bit(self.display.index, self.display.width, self.display.height, data)
         elif self.key == 'slm2':
@@ -132,19 +133,28 @@ class DisplayAdapter:
                 zkwx_images.canvas_origin(transform.output_size(image.size), self.display, offset_x, offset_y)
             if not self.demo:
                 self.sdk.dll.Timeout_ShowWindow(True)
-                if transform.is_identity:
+                if transform.is_identity and not fill.enabled:
                     self.sdk.show(path, self.display, 16, offset_x, offset_y)
                 else:
-                    self.sdk.show(path, self.display, 16, offset_x, offset_y, transform=transform)
+                    self.sdk.show(path, self.display, 16, offset_x, offset_y, transform=transform, fill=fill)
         else:
             with prepare_image(path, DmdImageOptions.from_settings(settings)) as source:
-                self._dmd_size(transform.output_size(source.size), path)
-                with transform.apply_pil(source) as oriented:
+                w, h = transform.output_size(source.size)
+                self._dmd_size((w, h), path)
+                offset = (settings.get('dmdOffsetXSpinBox', 0), settings.get('dmdOffsetYSpinBox', 0))
+                if fill.enabled:
+                    size = self.display.width, self.display.height
+                    origin = (size[0]-w)//2 + offset[0], (size[1]-h)//2 + offset[1]
+                    output = fill.canvas(source, transform, size, origin)
+                    offset = (0, 0)
+                else:
+                    output = transform.apply_pil(source)
+                with output as oriented:
                     if not self.demo:
                         image = pil_image_qimage(oriented)
                         if image.width() > self.output.width() or image.height() > self.output.height():
                             raise ValueError('DMD 旋转后的输入超过输出尺寸，禁止裁切。')
-                        self.output.offset = (settings.get('dmdOffsetXSpinBox', 0), settings.get('dmdOffsetYSpinBox', 0))
+                        self.output.offset = offset
                         self.output.image = image
                         self.output.set_cursor(settings['dmdShowCursorCheckBox'])
                         self.output.repaint()

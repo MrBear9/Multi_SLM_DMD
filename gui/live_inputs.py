@@ -12,6 +12,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 from PyQt5 import QtCore, QtWidgets
 
+from ..utils.panel_fill import PanelFill
 from .configuration import input_path, read_values
 from .array_preview import ArrayPreview, preview_white
 from .image_sequence import FrameError, indexed_paths, verify_frame
@@ -263,24 +264,24 @@ class LiveInputs:
             try:
                 x,y,w,h = search_rect(dialog.settings.search_roi if array else None,image.shape)
             except ValueError:
-                return ' · 请重选搜索 ROI'
+                return '请重选搜索 ROI'
             image = image[y:y+h,x:x+w]
             white = preview_white(dialog, metadata or {}, raw)
             peak = float(image.max())
             count = np.count_nonzero(image >= .99*white)
             self.quality_time = now
-            self.quality_hint = f' · 峰值 {peak:g}/{white:g} ({peak/white:.1%})'
+            self.quality_hint = f'峰值 {peak:g}/{white:g} ({peak/white:.1%})'
             if peak > white*1.01:
-                self.quality_hint += ' · 请核对白电平'
+                self.quality_hint += '\n请核对白电平'
             elif count:
                 limits = self.window.camera_parameters.get('exposure_range')
                 minimum = limits and exposure <= limits[0]*1.01
                 if array and minimum and count < .001*image.size and self.preview.dots and not any(d[2] for d in self.preview.dots):
-                    action = '最低曝光，局部削顶，点阵仍可定位'
+                    action = '最低曝光，仍可定位'
                 else:
-                    action = '已到最低曝光，请衰减' if minimum else (
+                    action = '最低曝光，请衰减' if minimum else (
                         '自动调节中' if (metadata or {}).get('auto') else '请降低曝光')
-                self.quality_hint += f' · 近饱和 {count/image.size:.3%}，{action}'
+                self.quality_hint += f'\n近饱和 {count/image.size:.3%} {action}'
         return self.quality_hint
 
     def choose_test(self, key, *_):
@@ -290,9 +291,11 @@ class LiveInputs:
         configure = None
         manual = None
         focus = None
-        imaging = None
+        imaging = reference = None
         if key in ('dmd', 'slm2'):
             menu.addSeparator()
+            if key == 'dmd':
+                reference = menu.addAction('DMD 基准标定（9×9）')
             imaging = menu.addAction('DMD 辅助成像（SLM2 自动微调）')
         if key in ('slm1','slm2'):
             menu.addSeparator()
@@ -313,6 +316,8 @@ class LiveInputs:
         action = menu.exec_(getattr(w, key + 'TestPatternButton').mapToGlobal(QtCore.QPoint(0, 0)))
         if imaging is not None and action == imaging:
             w.guard(w.holography.start_imaging)
+        elif reference is not None and action == reference:
+            w.guard(partial(w.holography.start_imaging, assisted=False))
         elif focus is not None and action == focus:
             w.guard(partial(w.holography.start, focus_key=key))
         elif manual is not None and action == manual:
@@ -413,8 +418,7 @@ class LiveInputs:
             self.initial_black.add(key)
         else:
             self.initial_black.discard(key)
-        getattr(w, key + 'FrameInfoLabel').setText(
-            '未加载输入图像 · 全屏零灰度' if initialize else f'测试图案：{description} · 未触发采集')
+        self.test_caption(key, description, initialize)
         w.update_actions()
 
     def optimized_array_path(self, key, settings, name):
@@ -461,14 +465,15 @@ class LiveInputs:
     @staticmethod
     def test_values(key, values, name):
         values = dict(values)
-        if key == 'slm1' and name.startswith(tuple(ARRAYS)):
-            values['slm1BackgroundSpinBox'] = 0
         if name == '全黑':
             values.update({key + 'RotationSpinBox': 0.0, key + 'HorizontalFlipCheckBox': False,
                        key + 'VerticalFlipCheckBox': False, key + 'OffsetXSpinBox': 0,
-                       key + 'OffsetYSpinBox': 0, 'slm1BackgroundSpinBox': 0})
+                       key + 'OffsetYSpinBox': 0, key + 'BackgroundSpinBox': 0, key + 'FadeSpinBox': 0})
         if key == 'dmd':
-            values['dmdPixelModeComboBox'] = '保持原图'
+            # Keep test pixels unconverted, but honour the binary surround.
+            fill = PanelFill.from_settings(values, key)
+            values.update(dmdPixelModeComboBox='保持原图', dmdBackgroundSpinBox=fill.gray,
+                          dmdFadeSpinBox=fill.width)
         return values
 
     def current_path(self, key):
@@ -477,13 +482,18 @@ class LiveInputs:
         paths = self.window.paths[key]
         return paths[self.window.indices[key]] if paths else ''
 
+    def test_caption(self, key, description, initialize=False):
+        label = getattr(self.window, key + 'FrameInfoLabel')
+        label.setText('未加载输入图像 · 全屏零灰度' if initialize else f'测试图案：{description} · 未触发采集')
+        label.setToolTip(label.text())
+
     def display_test_file(self, key, name, path, values):
         w = self.window
         values = self.test_values(key, values, name)
         prepared = w.prepare_frame(key, 0, values, path=path)
         w.devices[key].show(path, values, calibration=True)
         w.publish_frame(key, prepared)
-        getattr(w, key+'FrameInfoLabel').setText(f'测试图案：{name} · 未触发采集')
+        self.test_caption(key, name, key in self.initial_black)
 
     def restore_display(self, key, values):
         w = self.window
