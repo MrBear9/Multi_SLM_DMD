@@ -32,7 +32,7 @@ def print_monitors(monitors: list[Monitor], selected_index: int | None = None) -
         )
 
 def select_monitor(monitors: list[Monitor], requested_index: int | None,
-                   *, occupied=(), label='中科微兴 SLM') -> Monitor:
+                   *, occupied=(), label='中科微兴 SLM', displays=()) -> Monitor:
     if requested_index is not None:
         match = next((monitor for monitor in monitors if monitor.index == requested_index), None)
         if match is None:
@@ -42,6 +42,15 @@ def select_monitor(monitors: list[Monitor], requested_index: int | None,
         return match
     candidates = [monitor for monitor in monitors if not monitor.primary
                   and (monitor.left, monitor.top, monitor.width, monitor.height) not in occupied]
+    roles = {}
+    for d in displays:
+        name = d.name.casefold()
+        for token,role in (('ite6801','DMD'),('xilinx','SLM2'),('hdslm','SLM1'),('magicholo','SLM1')):
+            if token in name:
+                roles.setdefault((d.left,d.top,d.width,d.height),set()).add(role)
+    owner = 'DMD' if label == 'DMD' else 'SLM2'
+    named = [m for m in candidates if roles.get((m.left,m.top,m.width,m.height)) == {owner}]
+    candidates = named or [m for m in candidates if (m.left,m.top,m.width,m.height) not in roles]
     if len(candidates) == 1:
         return candidates[0]
     if len(candidates) > 1:

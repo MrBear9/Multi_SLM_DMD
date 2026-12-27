@@ -5,6 +5,7 @@ from itertools import count
 import json
 from time import sleep
 
+import cv2
 import numpy as np
 
 from .array_detection import candidates, regular_grid
@@ -20,6 +21,64 @@ class FocusTrack:
     distance: float = 0.
     exposure: float = None
     background: np.ndarray = None
+    ids: np.ndarray = None
+
+
+def estimate_roi(config, xy, raw_shape, *, ids=None, target_um=None):
+    """Rough target-plane ROI from the spots seen at the locked focus.
+
+    Preview only: a single-frame affine fit never confirms X/Y orientation,
+    never validates a calibration and is never applied or written back.
+    """
+    from .geometry import fit_mapping, project, roi_info
+    from .geometry_limits import array_axes
+    from .sparse import points
+    xy = np.ascontiguousarray(xy, dtype=float)
+    if config.array_count == 81:
+        physical = np.stack(np.meshgrid(*array_axes(config)), axis=-1).reshape(-1, 2)
+    else:
+        physical = points(config)
+        if ids is not None:
+            physical = physical[np.asarray(ids, int)]
+    if xy.shape != physical.shape or len(xy) < 6:
+        raise ValueError('聚焦点阵数量与探针配置不一致。')
+    _, mask = cv2.estimateAffine2D(physical, xy, method=cv2.RANSAC,
+                                   ransacReprojThreshold=config.geometry_tolerance)
+    if mask is None:
+        raise ValueError('无法拟合聚焦点阵。')
+    keep = mask.ravel().astype(bool)
+    probe_extent = np.array([config.target_width_um,config.target_height_um])
+    if keep.sum() < .75*config.array_count or np.any(np.ptp(physical[keep],axis=0) < .95*probe_extent):
+        raise ValueError('有效点未覆盖点阵两轴，ROI 待复核。')
+    matrix = fit_mapping(physical[keep], xy[keep], 'affine')
+    errors = np.linalg.norm(project(matrix,physical[keep])-xy[keep],axis=1)
+    if np.sqrt(np.mean(errors**2)) > config.geometry_tolerance:
+        raise ValueError('点阵重投影误差超限。')
+    probe = [float(config.target_width_um), float(config.target_height_um)]
+    target = [float(v) for v in (target_um or probe)]
+    # The probe may have been narrowed by sampling bandwidth; extrapolate the
+    # outline to the requested target size and say so instead of shrinking it.
+    outline = replace(config, target_width_um=target[0], target_height_um=target[1])
+    info = roi_info(matrix, outline, raw_shape)
+    center = project(matrix, [[0., 0.]])[0]
+    estimate = dict(layer=config.mode, array_count=int(config.array_count), matched=len(xy),
+                    method='affine', validated=False, preliminary=True,
+                    raw_shape=list(raw_shape[:2]),
+                    quad_ccd_px=info['quad'], center_ccd_px=[float(v) for v in center],
+                    coverage=info['coverage'], probe_span_um=probe, target_size_um=target,
+                    extrapolated=any(a > b*(1+1e-9) for a, b in zip(target, probe)))
+    estimate.update(inliers=int(keep.sum()),rms_px=float(np.sqrt(np.mean(errors**2))),matrix=matrix.tolist())
+    if config.array_count in (25,49) and ids is not None:
+        estimate['axes_ccd_px'] = project(matrix,[[0,0],[.2*target[0],0],[0,.2*target[1]]]).tolist()
+    try:
+        scale = config.observation_fov_scale
+        outer = roi_info(matrix, replace(outline, target_width_um=target[0]*scale,
+                                         target_height_um=target[1]*scale), raw_shape)
+        estimate['fov_ccd_px'] = outer['quad']
+        estimate['fov_scale'] = float(scale)
+    except ValueError:
+        pass
+    return estimate
 
 
 @lru_cache(maxsize=36)
@@ -95,7 +154,8 @@ def scan_focus(config, job, root, capture, emit, *, rpc=None):
         pad = np.subtract(config.array_shape(key), image.shape)
         return np.pad(image, [(n//2, n-n//2) for n in pad]) if pad.any() else image
 
-    track = FocusTrack() if testing else None
+    aligning = config.operation == 'alignment'
+    track = FocusTrack() if testing or aligning else None
     for cycle in count(1):
         try:
             report = scan_round(config, job, root, capture, emit, phase, track)
@@ -120,9 +180,13 @@ def scan_focus(config, job, root, capture, emit, *, rpc=None):
         temp.replace(path)
         if not testing:
             if selected is None:
-                raise ValueError(f'{key.upper()} 扫描范围内未找到可匹配的点阵，请核对初始距离和曝光。')
+                raise ValueError(f'{key.upper()} 聚焦未确认：'+(report.get('warning') or '扫描范围内未找到可匹配的点阵，请核对初始距离和曝光。'))
+            if aligning and report.get('warning'):
+                raise ValueError(f'{key.upper()} 聚焦未确认：'+report['warning'])
+            if aligning:
+                emit('log', message=f'{key.upper()} 理论 {start:.3f} mm，实测聚焦 {selected:.3f} mm，偏差 {selected-start:+.3f} mm。')
             emit('log', message=f'{key.upper()} 扫描选用 {selected:g} mm，接下来验证正式点阵。')
-            if abs(selected-start) >= start*.0999:
+            if not aligning and abs(selected-start) >= start*.0999:
                 emit('log', message='最佳样本在扫描边界，建议核对初始距离。')
             return replace(config, **{field:selected})
         if selected is None:
@@ -159,11 +223,11 @@ def scan_round(config, job, root, capture, emit, phase, track=None):
         verify_locked_exposure(exposure, actual)
     records = []
     seen = set()
-    winner = best_xy = None
+    winner = best_xy = best_ids = None
     scores = {}
 
     def sample(distance):
-        nonlocal winner, best_xy
+        nonlocal winner, best_xy, best_ids
         distance = round(max(low, min(high, distance)), 3)
         if not .1 <= distance <= 10000 or distance in seen:
             return
@@ -185,22 +249,24 @@ def scan_round(config, job, root, capture, emit, phase, track=None):
         raw, value = capture(image, row['capture'], exposure)
         verify_locked_exposure(actual, value)
         try:
-            if tracking or (track is not None and best_xy is not None):
+            if tracking or (track is not None and best_xy is not None and config.operation != 'alignment'):
                 if raw.shape != background.shape or raw.dtype != background.dtype:
                     raise ValueError('相机格式已变化')
                 xy = (best_xy if best_xy is not None else track.xy).copy()
+                ids = best_ids if best_xy is not None else track.ids
             else:
                 camera = candidates(raw, background, None, config)
                 if config.array_count == 81:
                     xy = regular_grid(camera).reshape(-1, 2)
+                    ids = None
                 else:
-                    _, _, _, xy, _ = match_layout(config, camera)
+                    _, _, ids, xy, _ = match_layout(config, camera)
                 xy = xy.astype(float, copy=False)
             score = concentration(raw, background, xy, track_white=config.camera_white if track else None)
             row.update(matched=len(xy), score=score*len(xy)/config.array_count)
             scores[distance] = row['score']
             if winner is None or row['score'] > winner['score']:
-                winner, best_xy = row, xy
+                winner, best_xy, best_ids = row, xy, ids
             emit('log', message=f"{key.upper()} {distance:g} mm，匹配 {len(xy)} 点，集中度评分 {row['score']:.4f}。")
         except ValueError as exc:
             row['error'] = str(exc)
@@ -221,7 +287,11 @@ def scan_round(config, job, root, capture, emit, phase, track=None):
     fine = min(coarse, config.focus_fine_step_mm)
     center = track.distance or start
     sample(center)
-    if not tracking:
+    if config.operation == 'alignment':
+        for n in range(1, int(np.ceil(max(center-low,high-center)/coarse))+1):
+            sample(center-n*coarse)
+            sample(center+n*coarse)
+    elif not tracking:
         # As soon as the array is visible, stay near it. On a flat, defocused
         # plateau continue outwards until there is a direction to follow.
         for n in count(1):
@@ -291,9 +361,24 @@ def scan_round(config, job, root, capture, emit, phase, track=None):
     if abs(reference-peak) > .1*peak:
         report.update(selected_mm=None, warning='复核时光斑已变化，正在重新定位')
         return report
-    track.xy, track.distance = best_xy, selected
+    track.xy, track.distance, track.ids = best_xy, selected, best_ids
     track.background, track.exposure = background, actual
     error = round(selected-start, 3)
     report.update(error_mm=error, tolerance_mm=config.focus_tolerance_mm, warning=warning,
                   reference_score=reference, passed=not warning and abs(error)<config.focus_tolerance_mm)
+    try:
+        # Re-identify IDs in the held frame; tracking centroids are for focus scoring.
+        camera = candidates(raw,background,None,config)
+        if config.array_count == 81:
+            final_xy, final_ids = regular_grid(camera).reshape(-1,2), None
+        else:
+            _, _, final_ids, final_xy, _ = match_layout(config,camera)
+        estimate = estimate_roi(config, final_xy, raw.shape[:2], ids=final_ids,
+                                target_um=(job or {}).get('focus_target_um'))
+    except (ValueError, cv2.error, np.linalg.LinAlgError) as exc:
+        report['roi_warning'] = str(exc)
+        estimate = None
+    if estimate is not None:
+        estimate['distance_mm'] = selected
+        report['roi_estimate'] = estimate
     return report

@@ -10,12 +10,28 @@ from PyQt5 import QtCore, QtWidgets
 from ..utils.image_transforms import ImageTransform
 from ..utils.camera_settings import camera_roi
 from .configuration import camera_qimage, input_path
+from .configuration_sections import ConfigurationSection
 from .ccd_detail_view import CcdDetailView, FrameNavigator
 
 
 def acquisition_fps_text(metadata):
     fps = metadata.get('acquisition_fps')
     return f'采集 {fps:.1f} FPS' if fps is not None else '采集 — FPS'
+
+
+def collapsible_section(form, layout, name, tip):
+    """Wrap an existing form in an initially collapsed disclosure header."""
+    title = form.title()
+    index = layout.indexOf(form)
+    if index < 0:
+        raise ValueError('折叠区域不在指定布局中。')
+    layout.removeWidget(form)
+    section = ConfigurationSection(form)
+    section.setObjectName(name)
+    section.toggle.setAccessibleName(title)
+    section.toggle.setToolTip(tip)
+    layout.insertWidget(index, section)
+    return section
 
 
 def validate_roi_document(document, frame_size, camera, capture_roi):
@@ -88,9 +104,9 @@ class FocusReadout(QtWidgets.QFrame):
 
     def begin_imaging(self, config, nominal):
         self.open_test('退出辅助成像')
-        self.target.setText(f'DMD 辅助成像 · SLM2 理论焦距 {nominal:.3f} mm    '
+        self.target.setText(f'DMD 辅助成像 · SLM2 {config.slm2_width}×{config.slm2_height} px · 理论焦距 {nominal:.3f} mm    '
                             f'片间距 {config.inter_slm_mm:g} mm · 像距 {config.slm2_distance_mm:g} mm')
-        self.display('正在准备 DMD 9×9 和 SLM2 透镜…')
+        self.display(f'正在准备 DMD {config.array_count} 点非对称点阵和 SLM2 透镜…')
 
     def begin(self, config):
         self.open_test('停止追焦')
@@ -132,6 +148,8 @@ class FocusReadout(QtWidgets.QFrame):
         text = f"{label}    聚焦 {report['selected_mm']:g} mm    误差 {report['error_mm']:+g} mm"
         if report.get('warning'):
             text += '\n'+report['warning']
+        if report.get('roi_warning'):
+            text += '\nROI 未更新：'+report['roi_warning']
         if report.get('passed'):
             self.display(text, '#63f7a5', 40)
         else:
@@ -164,6 +182,7 @@ class CcdDetailController(QtCore.QObject):
         self.window = w = window
         self.focus = FocusReadout(w)
         self.latest = self.displayed = None
+        self.frozen_measurements = None
         self.overview_viewport = None
         self.frozen = False
         self.cursor_point = None
@@ -218,6 +237,12 @@ class CcdDetailController(QtCore.QObject):
         w.outputDirectoryEdit.textChanged.connect(self.sync_output_directory)
         self.sync_output_directory(w.outputDirectoryEdit.text())
         self.update_capture_actions()
+        self.stream_section = collapsible_section(
+            w.ccdDetailStreamGroupBox, w.ccdDetailSidebarLayout, 'ccdDetailStreamSection',
+            '点击展开或折叠“相机输出”。')
+        self.manual_roi_section = collapsible_section(
+            w.ccdDetailManualRoiGroupBox, w.ccdDetailRoiLayout, 'ccdDetailManualRoiSection',
+            '点击展开或折叠“自定义 ROI”。')
         w.ccdDetailSplitter.setSizes([1000, 310])
         self.screen_handle = None
         w.installEventFilter(self)
@@ -273,7 +298,8 @@ class CcdDetailController(QtCore.QObject):
 
     def update_capture_actions(self):
         w = self.window
-        w.ccdDetailCaptureButton.setEnabled(w.ccdCaptureButton.isEnabled())
+        if hasattr(w, 'capture_export'):
+            w.capture_export.update_actions()
         w.ccdDetailRecordButton.setEnabled(w.ccdRecordButton.isEnabled())
         w.ccdDetailRecordButton.setText(w.ccdRecordButton.text())
         w.ccdDetailOutputBrowseButton.setEnabled(
@@ -308,6 +334,7 @@ class CcdDetailController(QtCore.QObject):
     def clear(self):
         self.focus.hide()
         self.latest = self.displayed = None
+        self.frozen_measurements = None
         self.overview_viewport = None
         self.frozen = False
         with QtCore.QSignalBlocker(self.window.ccdDetailFreezeButton):
@@ -390,6 +417,7 @@ class CcdDetailController(QtCore.QObject):
             self.present_latest()
         self.update_status()
         if hasattr(self.window, 'capture_export'):
+            self.frozen_measurements = self.window.capture_export.snapshot() if self.frozen else None
             self.window.capture_export.update_actions()
 
     def update_status(self):

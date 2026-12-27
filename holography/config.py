@@ -103,7 +103,6 @@ class HolographyConfig:
     align_dmd_height: int = 640
     align_step: int = 8
     align_limit: int = 64
-    align_scan_count: int = 7
     align_tolerance_px: float = 2.
     geometry_independent_range: bool = False
     geometry_width_um: float = 1000.
@@ -178,6 +177,7 @@ class HolographyConfig:
     @classmethod
     def from_dict(cls, values):
         data = dict(values)
+        data.pop('align_scan_count',None)
         for retired in ('stage_exposure_enabled', 'geometry_exposure_us', 'reconstruction_exposure_us'):
             data.pop(retired, None)
         # Feedback now verifies every proposed update; old intervals cannot
@@ -351,36 +351,42 @@ class HolographyConfig:
 
     def focus_probe(self, key):
         """Use one fixed probe span throughout the independent distance test."""
-        from .geometry_limits import check_array_sampling, probe_scale
+        from .geometry_limits import calibration_pupil, check_array_sampling, probe_aperture, probe_scale
         if self.array_count == 0:
-            return replace(self,array_count=81).focus_probe(key)
+            return replace(self,array_count=25).focus_probe(key)
         layer = self.alignment_layer(key) if self.mode == 'dual' else replace(self, mode=key).resolve_target_size()
         nearest, farthest = layer.focus_bounds()
-        if self.array_count == 81:
-            field = key+'_distance_mm'
-            try:
-                scale = probe_scale([replace(layer, **{field:nearest})])
-                layer.target_width_um *= scale
-                layer.target_height_um *= scale
+        layer = probe_aperture(calibration_pupil(layer),nearest)
+        field = key+'_distance_mm'
+        try:
+            scale = probe_scale([replace(layer, **{field:nearest})])
+            if self.sizing_mode == 'reference':
+                # Keep the focus markers inside the target on both axes.
+                for axis in ('width','height'):
+                    extent = 'target_'+axis+'_um'
+                    scale = min(scale,.72*getattr(self,extent)/getattr(layer,extent))
+            layer.target_width_um *= scale
+            layer.target_height_um *= scale
+            if self.array_count == 81:
                 check_array_sampling(replace(layer, **{field:farthest}))
-            except ValueError as exc:
-                raise ValueError(f'9×9 点阵无法覆盖 {nearest:g}～{farthest:g} mm，请缩小测试范围。{exc}') from exc
+        except ValueError as exc:
+            raise ValueError(f'{self.array_count} 点阵无法覆盖 {nearest:g}～{farthest:g} mm，请缩小测试范围。{exc}') from exc
         return replace(layer, sizing_mode='manual', array_mode='direct', array_focus_scan=True,
                        settle_seconds=min(.1, layer.settle_seconds), average_frames=1,
                        discard_frames=min(1, layer.discard_frames))
 
-    def alignment_probe(self, key):
-        from .geometry_limits import alignment_probe_scale
-        scale = alignment_probe_scale(self)
-        # The measured span must round-trip through the single-layer µm controls.
-        def span(size):
-            value = size*scale
-            return math.floor(value*1000)/1000 if self.array_count == 0 and scale < 1 else value
+    def alignment_target(self, key):
         return replace(self.alignment_layer(key),
                        sampling_um=self.propagation_pitch(key),
-                       geometry_tolerance=self.align_tolerance_px,
-                       target_width_um=span(self.target_width_um),
-                       target_height_um=span(self.target_height_um))
+                       geometry_tolerance=self.align_tolerance_px)
+
+    def alignment_probe(self, key):
+        from .geometry_limits import array_probe
+        return array_probe(self.alignment_target(key))
+
+    def dot_probe(self):
+        from .geometry_limits import array_probe
+        return array_probe(self)
 
     def calibration_probes(self):
         if type(self.array_count) is not int or self.array_count not in (0,25,49,81):
@@ -393,8 +399,6 @@ class HolographyConfig:
         from .sparse import prepare_probe
         if self.array_mode == 'full':
             raise ValueError('全幅联合优化没有试移余量，完整对准请选择分区或有效区模式。')
-        if type(self.align_scan_count) is not int or not 3 <= self.align_scan_count <= 15:
-            raise ValueError('照明扫描每轴分区数应为 3～15。')
         if self.mode != 'dual' or self.camera_optical_path == 'unsupported':
             raise ValueError('完整对准需要双 SLM 自由传播光路；目标平面之后可用中继镜头。')
         for value in (self.align_dmd_width,self.align_dmd_height):

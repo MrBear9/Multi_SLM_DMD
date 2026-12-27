@@ -44,6 +44,25 @@ TRANSFORM_SUFFIXES = ('RotationSpinBox', 'HorizontalFlipCheckBox', 'VerticalFlip
 CAMERA_CONTROLS = ('exposure', 'gain', 'auto')
 
 
+def windows_display_order(settings):
+    """Reserve manual Windows assignments before resolving the automatic ones."""
+    return sorted((k for k in ('dmd','slm2') if settings[k+'EnabledCheckBox']),
+                  key=lambda k: settings[k+'MonitorSpinBox'] < 0)
+
+
+def optional_display_names(settings):
+    if not any(settings[k+'MonitorSpinBox'] < 0 for k in windows_display_order(settings)):
+        return ()
+    try:
+        sdk = magic.HDSLM8BitSDK(input_path(settings['slm1SdkPathEdit']))
+        try:
+            return sdk.list_displays()
+        finally:
+            sdk.close()
+    except Exception:
+        return ()  # The desktop outputs can also run without the Magic SDK.
+
+
 class MainWindow(QtWidgets.QMainWindow):
     def __init__(self, demo=False, config_path=None, display_factory=create_display,
                  camera_factory=CameraWorker):
@@ -378,6 +397,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.statusBar().showMessage(str(exc))
         except Exception as exc:
             self.paths[key] = []
+            if self.holography.dialog:
+                self.holography.dialog.sync_input_sizes(key)
             self.images.pop(key, None)
             self.source_images.pop(key, None)
             getattr(self, key + 'PreviewLabel').setText('未载入图像')
@@ -501,19 +522,26 @@ class MainWindow(QtWidgets.QMainWindow):
             finally:
                 if api is not None:
                     api.close()
-        if self.dmdEnabledCheckBox.isChecked() and self.dmdMonitorSpinBox.value() == -1:
+        values = read_values(self)
+        reserved = []
+        if values['slm1EnabledCheckBox'] and magic_displays:
             try:
-                reserved = []
-                if self.slm1EnabledCheckBox.isChecked():
-                    index = self.slm1DisplaySpinBox.value()
-                    reserved.append(select_display(magic_displays, None if index == -1 else index))
-                if self.slm2EnabledCheckBox.isChecked() and self.slm2MonitorSpinBox.value() >= 0:
-                    reserved.append(select_monitor(monitors, self.slm2MonitorSpinBox.value()))
-                chosen = select_monitor(monitors, None, label='DMD',
-                    occupied=[(m.left, m.top, m.width, m.height) for m in reserved])
-                lines.append(f'DMD 自动选择 → Windows monitor {chosen.index}')
+                index = values['slm1DisplaySpinBox']
+                reserved.append(select_display(magic_displays,None if index < 0 else index))
             except (ValueError, RuntimeError) as exc:
-                lines.append(f'DMD 自动选择待确认：{exc}')
+                lines.append(f'SLM1 选择待确认：{exc}')
+        elif not values['slm1EnabledCheckBox']:
+            magic_displays = optional_display_names(values)
+        for key in windows_display_order(values):
+            index = values[key+'MonitorSpinBox']
+            try:
+                chosen = select_monitor(monitors,None if index < 0 else index,label=key.upper(),
+                    displays=magic_displays,occupied=[(m.left,m.top,m.width,m.height) for m in reserved])
+                reserved.append(chosen)
+                if index < 0:
+                    lines.append(f'{key.upper()} 自动选择 → Windows monitor {chosen.index}')
+            except (ValueError, RuntimeError) as exc:
+                lines.append(f'{key.upper()} 选择待确认：{exc}')
         if self.toupcamEnabledCheckBox.isChecked():
             self.toupcam.enumerate(lines)
             return
@@ -537,15 +565,22 @@ class MainWindow(QtWidgets.QMainWindow):
         try:
             # Resolve named and explicitly assigned panels before automatic selection.
             order = DISPLAY_KEYS
-            if (self.display_factory is create_display and not self.demo
-                    and settings['dmdEnabledCheckBox'] and settings['dmdMonitorSpinBox'] == -1):
-                order = ('slm1', 'slm2', 'dmd') if settings['slm2MonitorSpinBox'] >= 0 else ('slm1', 'dmd', 'slm2')
+            named_displays = ()
+            if self.display_factory is create_display and not self.demo:
+                order = ['slm1', *windows_display_order(settings)]
+                if settings['f4321EnabledCheckBox']:
+                    order.append('dmd')
+                if not settings['slm1EnabledCheckBox']:
+                    named_displays = optional_display_names(settings)
             for key in order:
                 if self.device_enabled(key, settings):
                     paths = self.paths[key] if key == 'dmd' and settings['f4321EnabledCheckBox'] else []
                     if self.display_factory is create_display:
                         occupied = [device.geometry for device in devices.values() if device.geometry is not None]
-                        devices[key] = self.display_factory(key, settings, paths, self.demo, occupied=occupied)
+                        devices[key] = self.display_factory(key, settings, paths, self.demo,
+                                                            occupied=occupied, displays=named_displays)
+                        if key == 'slm1' and not self.demo:
+                            named_displays = devices[key].named_displays
                     else:
                         devices[key] = self.display_factory(key, settings, paths, self.demo)
             geometries = [device.geometry for device in devices.values() if device.geometry is not None]
@@ -849,7 +884,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # input stays fixed even when the other devices have many frames.
         indices = {k: (0 if len(self.paths[k]) == 1 else index) for k in group}
         try:
-            prepared = {k: self.inputs.prepare_index(k, i, values)[0] for k, i in indices.items()
+            prepared = {k: self.inputs.prepare_index(k, i, values) for k, i in indices.items()
                         if not (index and len(self.paths[k]) == 1 and k not in self.inputs.tests)}
         except FrameError as exc:
             self.pause(key)
@@ -864,13 +899,17 @@ class MainWindow(QtWidgets.QMainWindow):
         for target in sorted(prepared, key=lambda k: k == 'dmd'):
             if target in self.devices:
                 self.devices[target].show(self.paths[target][indices[target]], values)
-        for target, frame in prepared.items():
+        for target, (frame,size) in prepared.items():
             self.indices[target] = indices[target]
             self.retry_indices.pop(target, None)
             spin = getattr(self, target + 'FrameSpinBox')
             with QtCore.QSignalBlocker(spin):
                 spin.setValue(indices[target] + 1)
             self.publish_frame(target, frame)
+            if size != self.inputs.source_sizes.get(target):
+                self.inputs.source_sizes[target] = size
+                if self.holography.dialog:
+                    self.holography.dialog.sync_input_sizes(target)
             self.inputs.tests.pop(target, None)
             if target not in self.devices and self.inputs.remembered_frames:
                 self.inputs.remember_frame(target)
@@ -1255,7 +1294,8 @@ class MainWindow(QtWidgets.QMainWindow):
         output = input_path(settings['outputDirectoryEdit']) / filename if destination is None else Path(destination)
         request = CaptureRequest(output, after,
                                  settings['overwriteCheckBox'] if overwrite is None else overwrite,
-                                 settings['saveManifestCheckBox'], metadata, deadline)
+                                 settings['saveManifestCheckBox'], metadata, deadline,
+                                 measurements=self.capture_export.snapshot())
         if automatic:
             if request.path.resolve() in self.capture_inputs:
                 raise ValueError('采集文件与输入图像路径相同，请更换保存目录，避免覆盖相位图。')
@@ -1264,7 +1304,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.camera.submit('capture', request)
 
     def capture_manual(self):
-        self.queue_capture('frame_' + time.strftime('%Y%m%d_%H%M%S') + '_' + uuid4().hex[:8] + '.png')
+        name = 'frame_' + time.strftime('%Y%m%d_%H%M%S') + '_' + uuid4().hex[:8] + '.png'
+        if self.capture_export.held:
+            if self.capture_export.available():
+                path = input_path(self.settings['outputDirectoryEdit']) / name
+                self.capture_export.write_packet(path, False, self.settings, self.capture_export.held)
+        elif not self.automation_active:
+            self.queue_capture(name)
 
     def toggle_recording(self):
         if not self.camera_ready:
@@ -1538,8 +1584,6 @@ class MainWindow(QtWidgets.QMainWindow):
         self.inputs.update_actions()
         if hasattr(self, 'ccd_detail'):
             self.ccd_detail.update_capture_actions()
-        if hasattr(self, 'capture_export'):
-            self.capture_export.update_actions()
 
     def closeEvent(self, event):
         if self.holography.active:

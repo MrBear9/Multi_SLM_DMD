@@ -9,44 +9,21 @@ from PIL import Image
 
 from .dot_array import array_profile, detect, orientations, staged_details, staged_solution
 from .geometry import project, roi_info, validate_profile
+from .dmd_imaging import focal_length, imaging_probe, lens, match_reference, reference_pattern, reference_span, scan_reference
 from .acquisition import load_capture
-from .sparse import generate_array
+from .sparse import generate_array, points
 from .geometry_exposure import lock_array_exposure, verify_locked_exposure
 from .diagnostics import save_capture_preview
-from .illumination_scan import scan_layer
+from .focus_scan import scan_focus
+from .sparse_matching import alignment_points
 
 
 LAYERS = ('slm1', 'slm2')
 DMD_AXIS = np.linspace(.14, .86, 9)
 
 
-def dmd_array(width,height):
-    image = np.zeros((height,width),np.uint8)
-    for y in DMD_AXIS*(height-1):
-        for x in DMD_AXIS*(width-1):
-            cv2.circle(image,(round(x*16),round(y*16)),max(24,round(min(width,height)*.014*16)),
-                       255,-1,shift=4)
-    return image
-
-
-def detect_reference(raw, background, folder, probe):
-    try:
-        return detect(raw,background,folder,probe)
-    except ValueError:
-        # A sharply imaged binary disk can be wider than the spot detector's
-        # integration window. Retry at a smaller scale, retaining raw CCD coordinates.
-        h,w = raw.shape[:2]
-        scale = 480/max(h,w)
-        if scale >= 1 or background.shape != raw.shape:
-            raise
-        size = (round(w*scale),round(h*scale))
-        images = [cv2.resize(frame,size,interpolation=cv2.INTER_AREA) for frame in (raw,background)]
-        grid = detect(*images,folder,probe)
-        return (grid+.5)*[w/size[0],h/size[1]]-.5
-
-
-def dmd_reference_quad(grid):
-    """Estimate the displayed image boundary, not just the inner 72% dot span."""
+def dmd_reference_quad(grid, pattern_size=None, image_size=None):
+    """Project the centred input rectangle through the measured DMD grid."""
     uv = np.stack(np.meshgrid(DMD_AXIS, DMD_AXIS), axis=-1).reshape(-1, 2)
     xy = grid.reshape(-1, 2)
     matrix, _ = cv2.findHomography(uv, xy, 0)
@@ -55,7 +32,13 @@ def dmd_reference_quad(grid):
     try:
         error = np.linalg.norm(project(matrix, uv)-xy, axis=1)
         pitch = min(np.median(np.linalg.norm(np.diff(grid, axis=i), axis=2)) for i in (0, 1))
-        quad = project(matrix, [[0,0], [1,0], [1,1], [0,1]])
+        bounds = np.array([[0,0], [1,0], [1,1], [0,1]],float)
+        if pattern_size is not None and image_size is not None:
+            bounds = .5 + (bounds-.5)*np.asarray(image_size)/np.asarray(pattern_size)
+        denominator = np.c_[bounds,np.ones(4)] @ matrix[2]
+        if denominator.min()*denominator.max() <= 0:
+            return None
+        quad = project(matrix, bounds)
         if error.max() < .25*pitch and cv2.isContourConvex(np.float32(quad)):
             return quad.tolist()
     except ValueError:
@@ -105,6 +88,33 @@ def compensation(base, probes, reference, step, limit, tolerance):
                 response_ccd_per_panel_px=jacobian.tolist(),delta_panel_px=delta.tolist())
 
 
+def local_axes(matrix):
+    origin, x, y = project(matrix,[[0,0],[1,0],[0,1]])
+    return np.column_stack((x-origin,y-origin))
+
+
+def panel_orientation(settings, key, measured, reference):
+    """Compose the relative optical rotation/reflection with the existing panel transform."""
+    relative = np.linalg.solve(local_axes(measured),local_axes(reference))
+    u,_,vt = np.linalg.svd(relative)
+    angle = np.deg2rad(settings.get(key+'RotationSpinBox',0))
+    h = bool(settings.get(key+'HorizontalFlipCheckBox',False))
+    v = bool(settings.get(key+'VerticalFlipCheckBox',False))
+    rotation = np.array([[np.cos(angle),-np.sin(angle)],[np.sin(angle),np.cos(angle)]])
+    desired = rotation @ np.diag([1-2*h,1-2*v]) @ u @ vt
+    h = bool((np.linalg.det(desired)<0) != v)
+    angle = np.degrees(np.arctan2(desired[1,0],desired[0,0])) + (180 if h else 0)
+    return {key+'RotationSpinBox':round((angle+180)%360-180,1),
+            key+'HorizontalFlipCheckBox':h,key+'VerticalFlipCheckBox':v}
+
+
+def axis_residual(matrix, reference, span):
+    axes, target = local_axes(matrix),local_axes(reference)
+    # Compare directions at the measured half-span, independent of optical magnification.
+    target *= np.linalg.norm(axes,axis=0)/np.linalg.norm(target,axis=0)
+    return float(np.max(np.linalg.norm((axes-target)*np.asarray(span)/2,axis=0)))
+
+
 def run_alignment(job, config, rpc, emit):
     root = Path(job['output'])
     patterns = root/'patterns'
@@ -113,203 +123,174 @@ def run_alignment(job, config, rpc, emit):
         path = patterns/(name+'.png')
         Image.fromarray(image).save(path)
         return str(path)
-    dmd = dmd_array(config.align_dmd_width,config.align_dmd_height)
-    reference = save('dmd_array',dmd)
-    dark = save('dmd_dark',np.zeros_like(dmd))
-    white = save('dmd_white',np.full_like(dmd,255))
+
+    config = replace(config,array_count=0,array_focus_scan=True)
+    width,height = reference_span(config.align_dmd_width,config.align_dmd_height)
+    dmd = imaging_probe(replace(config,mode='slm2',array_count=49,geometry_mapping='affine',
+                        target_width_um=width,target_height_um=height,geometry_tolerance=config.align_tolerance_px))
+    reference = save('dmd_reference',reference_pattern(dmd))
+    shifted = save('dmd_shifted',reference_pattern(dmd,True))
+    shape = (config.align_dmd_height,config.align_dmd_width)
+    dark = save('dmd_dark',np.zeros(shape,np.uint8))
+    white = save('dmd_white',np.full(shape,255,np.uint8))
     flat = {key:save(key+'_flat',np.zeros(config.shape(key),np.uint8)) for key in LAYERS}
-    staged = config.array_count == 0
-    probes_by_layer = {key: config.alignment_probe(key) for key in LAYERS}
-    dmd_config = replace(config, array_count=81, geometry_search_roi={}, geometry_spot_max_fwhm=0.)
-    probe = probes_by_layer['slm1']
-    probe_size = [probe.target_width_um, probe.target_height_um]
-    label = '25 → 49 → 9×9' if staged else f'{config.array_count} 点'
-    emit('log', message=f'{label} 对准点阵跨度 {probe_size[0]:.1f} × {probe_size[1]:.1f} μm（两片 SLM 共用）。')
-    frames = 0
-    total_frames = 17 + 2*config.align_scan_count**2 + 2*int(config.geometry_auto_exposure) + 4*staged
+    baseline = job['hardware']['settings']
+    orientation, location = {}, [0,0]
+    probes = {key:config.alignment_probe(key) for key in LAYERS}
     exposure = None
-    def capture(name, dmd_path, key=None, shift=None, tile=None, trial=None, probe_path=None):
-        nonlocal frames
-        folder = root/'captures'/name
-        folder.mkdir(parents=True)
+
+    def capture(name,dmd_path,key=None,phase=None,*,trial=None,relay=False):
         paths = dict(flat,dmd=dmd_path)
-        if key and tile is None:
-            paths[key] = probe_path
+        folder = root/'captures'/name
+        folder.mkdir(parents=True,exist_ok=True)
         path = folder/'raw.npy'
-        payload = dict(paths=paths,capture_path=str(path))
+        payload = dict(paths=paths,capture_path=str(path),alignment_protocol=2)
+        if key:
+            paths[key] = phase
+            if relay:
+                payload['dmd_relay'] = True
+            else:
+                payload['panel_delta'] = {key:list(location)}
+                if orientation:
+                    payload['panel_orientation'] = orientation
+        request = trial if trial is not None else exposure
+        if request is not None:
+            payload['exposure_us'] = request
         if 'exposure_' in name:
-            payload['probe_roi'] = config.geometry_search_roi if key else {}
-        if tile is not None:
-            paths[key] = save(name,tile)
-            payload['native_scan_layer'] = key
-        if shift is not None:
-            payload['panel_delta'] = {key:list(shift)}
-        requested = trial if trial is not None else exposure
-        if requested is not None:
-            payload['exposure_us'] = requested
+            payload['probe_roi'] = {} if relay else config.geometry_search_roi
         result = rpc(payload)
         if result.get('error'):
             raise ValueError(result['error'])
-        raw = load_capture(result, config, dmd_config, *probes_by_layer.values())
+        raw = load_capture(result,config,dmd,*probes.values())
         if Path(result['path']) != path:
             np.save(path,raw)
+        if trial is None:
+            verify_locked_exposure(exposure,result.get('exposure_us'))
         save_capture_preview(folder,raw,config.camera_white)
         emit('preview',kind='camera_raw',path=str(path))
-        actual = result.get('exposure_us')
-        if trial is not None or 'focus_' in name:
-            return raw,actual
-        verify_locked_exposure(exposure,actual)
-        frames += 1
-        emit('progress',value=min(99,frames*100//total_frames),message=name)
-        return raw
-    def grid(name, dmd_path, bg, key=None, shift=None, count=None, prior=None):
-        count = (count or fine_count) if key else 81
-        raw = capture(name,dmd_path,key,shift,probe_path=phases[count] if key else None)
-        if raw.shape != bg.shape:
-            raise ValueError('对准期间采集分辨率发生变化。')
-        folder = root/'captures'/name
-        info = {}
-        probe = replace(probes_by_layer[key],array_count=count) if key else dmd_config
-        if count != 81:
-            from .sparse_matching import alignment_points
-            points, info = alignment_points(probe,raw,bg,folder,prior)
-            centers = points[np.isfinite(points).all(axis=1)].tolist()
-            source = {'corner_markers':'角标','coarse_25':'25 点引导'}.get(info['orientation_source'],'整幅匹配')
-            emit('log', message=f'{name} · {source} · {len(centers)}/{len(points)} 点，拟合 RMS {info["fit_rms_px"]:.2f} px')
-        else:
-            detector = detect if key else detect_reference
-            points = detector(raw,bg,folder,probe)
-            centers = points.tolist()
-        middle = grid_center(points)
-        if not np.isfinite(middle).all() and name.endswith(('_base', '_verify')):
-            raise ValueError(f'{name} 中心光斑缺失，无法验证实际中心位置，请检查饱和或遮挡。')
-        measurement = dict(dmd_pattern=Path(dmd_path).name,active_slm=key,array_count=count,
-                           delta_panel_px=list(shift or (0,0)),
-                           center_ccd_px=middle.tolist() if np.isfinite(middle).all() else None,
-                           centers_ccd_px=centers, **info)
-        (folder/'measurement.json').write_text(json.dumps(measurement,indent=2),encoding='utf-8')
-        return points,info
+        return raw,result.get('exposure_us')
 
-    # The DMD reference, illumination raster and final reference share one lock.
-    def dmd_trial(pattern, name, value):
-        return capture('dmd_'+name, pattern, trial=value)
-    reference_exposure = lock_array_exposure(dmd_config, job, root,
-                                             dmd_trial, [reference, white], emit)
-    exposure = reference_exposure
-    dark_frame = capture('dark',dark)
-    ref_grid,_ = grid('dmd_reference',reference,dark_frame)
-    center = ref_grid[4,4]
-    background = capture('flat_illumination',white)
-    noise_frame = capture('flat_repeat',white)
-    baseline = job['hardware']['settings']
+    nominal = focal_length(dmd)
+    lens_path = save('dmd_lens',lens(dmd,nominal))
+    def relay(name, pattern, trial=None):
+        return capture(name,pattern,'slm2',lens_path,trial=trial,relay=True)
+    exposure = lock_array_exposure(config,job,root,
+        lambda pattern,name,value: relay('dmd_'+name,pattern,value),[reference],emit)
+    ref_exposure = exposure
+    background,_ = relay('dmd_dark',dark)
+    samples = []
+    def acquire(f, displaced):
+        save('dmd_lens',lens(dmd,f))
+        emit('log',message=f'DMD 辅助成像 · SLM2 透镜 {f:.3f} mm')
+        return relay('dmd_shifted' if displaced else 'dmd_reference',shifted if displaced else reference)[0]
+    best,warning,match = scan_reference(dmd,background,acquire,samples)
+    focus = dict(theory_mm=nominal,selected_mm=best,error_mm=best-nominal,samples=samples)
+    (root/'dmd_focus.json').write_text(json.dumps(focus,indent=2),encoding='utf8')
+    if warning:
+        raise ValueError('DMD 辅助成像基准未通过：'+warning)
+    ref_matrix,_,ref_ids,ref_xy,_ = match
+    center_id = dmd.array_count//2
+    if center_id not in ref_ids:
+        raise ValueError('DMD 辅助点阵缺少中心光斑，无法建立对准基准。')
+    center = ref_xy[ref_ids==center_id][0]
+    image_size = [config.reference_width,config.reference_height]
+    outline = replace(dmd,target_width_um=image_size[0],target_height_um=image_size[1])
+    ref_quad = roi_info(ref_matrix,outline,background.shape[:2])['quad']
+    emit('log',message=f'DMD 辅助透镜实测 {best:.3f} mm，理论 {nominal:.3f} mm，偏差 {best-nominal:+.3f} mm。')
     layers = {}
-    scans = {}
     for key in LAYERS:
-        emit('log',message=f'{key.upper()} 将逐块加载局部光栅，测量 DMD 照明在面板上的分布。')
-        scans[key] = scan_layer(config,job['hardware'],key,root/key,background,noise_frame,
-                                lambda name,tile: capture(name,white,key,tile=tile))
-        emit('log',message=f'{key.upper()} 粗偏移 {scans[key][0]} 面板 px。')
-    for key in LAYERS:
-        coarse, coverage = scans[key]
-        step = min(config.align_step,config.align_limit-max(map(abs,coarse)))
-        if step < 1:
-            raise ValueError(f'{key.upper()} 粗偏移位于搜索边界，请扩大最大补偿量后重测。')
+        emit('progress',value=15 if key=='slm1' else 55,message=key.upper()+' 聚焦与方向标定')
         exposure = None
+        location,orientation = [0,0],{}
+        folder = root/key
+        folder.mkdir(exist_ok=True)
+        c = probes[key]
+        distance = key+'_distance_mm'
+        theory = getattr(c,distance)
         def trial_capture(phase,name,value):
-            path = save(key+'_'+name,phase) if isinstance(phase,np.ndarray) else phase
-            return capture(key+'_'+name,white,key,coarse,trial=value,probe_path=path)
-        c = probes_by_layer[key]
-        if config.array_focus_scan:
-            from .focus_scan import scan_focus
-            probes_by_layer[key] = c.calibration_probes()[0]
-            scanned = scan_focus(probes_by_layer[key],job,root/key/'focus',trial_capture,emit)
-            c = probes_by_layer[key] = replace(scanned,array_count=config.array_count)
-        def progress(event, **data):
-            if event == 'progress':
-                emit('progress', value=frames*100//total_frames, message=key.upper()+' · '+data['message'])
-        # Reuse exactly one fine phase for all shifts and the compensated measurement.
-        fine_count = 49 if staged else config.array_count
+            path = save(key+'_trial',phase) if isinstance(phase,np.ndarray) else phase
+            return capture(key+'_'+name,white,key,path,trial=value)
+        scan = scan_focus(replace(c,array_count=25),job,folder/'focus',trial_capture,emit)
+        c = probes[key] = replace(c,**{distance:getattr(scan,distance)})
+        selected = getattr(c,distance)
         phases = {}
         for probe in c.calibration_probes():
-            name = key+'_'+str(probe.array_count) if staged else key
-            folder = patterns/name
-            phase = generate_array(probe,folder,progress)
-            phases[probe.array_count] = save(name+'_array',phase) if config.array_mode=='direct' else str(folder/'optimized.png')
-        exposure = lock_array_exposure(c,job,root/key,trial_capture,list(phases.values()),emit)
-        bg = background if exposure is None else capture(key+'_background_locked',white)
-        prior = None
-        if staged:
-            emit('log',message=key.upper()+' · 25 点定向，49 点精修并测量面板试移响应。')
-            _,initial = grid(key+'_coarse_25',white,bg,key,coarse,25)
-            prior = initial['matrix']
-        base,_ = grid(key+'_base',white,bg,key,coarse,prior=prior)
-        probes = []
+            name = f'{key}_{probe.array_count}'
+            phase = generate_array(probe,patterns/name,emit)
+            phases[probe.array_count] = save(name+'_array',phase) if c.array_mode=='direct' else str(patterns/name/'optimized.png')
+        exposure = lock_array_exposure(c,job,folder,trial_capture,list(phases.values()),emit)
+        bg,_ = capture(key+'_background_locked',white)
+        def grid(name,count,prior=None):
+            name = key+'_'+name
+            raw,_ = capture(name,white,key,phases[count])
+            target = root/'captures'/name
+            probe = replace(c,array_count=count)
+            if count == 81:
+                return detect(raw,bg,target,probe),{}
+            xy,info = alignment_points(probe,raw,bg,target,prior)
+            if not np.isfinite(grid_center(xy)).all():
+                raise ValueError(name+' 中心光斑未识别。')
+            (target/'measurement.json').write_text(json.dumps(info,indent=2),encoding='utf8')
+            return xy,info
+        _,initial = grid('direction_25',25)
+        orientation = panel_orientation(baseline,key,initial['matrix'],ref_matrix)
+        _,coarse = grid('coarse_25',25)
+        base,info = grid('base',49,coarse['matrix'])
+        span = [c.target_width_um,c.target_height_um]
+        step = config.align_step
+        pairs = []
         for axis in range(2):
             pair = []
             for sign in (-1,1):
-                shift = coarse.copy()
-                shift[axis] += sign*step
-                moved,_ = grid(f'{key}_{"xy"[axis]}_{sign:+d}',white,bg,key,shift)
+                location = [0,0]
+                location[axis] = sign*step
+                moved,_ = grid(f'{"xy"[axis]}_{sign:+d}',49)
                 pair.append(moved)
-            probes.append(pair)
-        row = compensation(base,probes,center,step,2*config.align_limit,config.align_tolerance_px)
-        fine = row['delta_panel_px']
-        delta = [a+b for a,b in zip(coarse,fine)]
-        if max(map(abs,delta)) > config.align_limit:
-            raise ValueError(f'{key.upper()} 总补偿超出最大补偿量，请扩大搜索范围或粗调光路。')
-        ratio = coverage(delta)
-        if ratio < .90:
-            raise ValueError(f'{key.upper()} 精对准将使估计照明响应降至扫描最佳位置的 {ratio:.1%}，请核对光路。')
-        row.update(locked_exposure_us=exposure,coarse_delta_px=coarse,fine_delta_px=fine,delta_panel_px=delta,
-                   fine_step_px=step,relative_illumination_score=ratio)
-        if config.array_focus_scan:
-            row['focus_distance_mm'] = getattr(c,key+'_distance_mm')
-        checked,info = grid(key+'_verify',white,bg,key,delta)
+            pairs.append(pair)
+        row = compensation(base,pairs,center,step,config.align_limit,config.align_tolerance_px)
+        location = row['delta_panel_px']
+        checked,info = grid('verify',49)
         movement(base,checked,config.align_tolerance_px)
-        if fine_count != 81:
-            row.update(base_matched=int(np.isfinite(base[:, 0]).sum()),
-                       verified_matched=int(np.isfinite(checked[:, 0]).sum()))
         residual = float(np.linalg.norm(grid_center(checked)-center))
-        if residual > config.align_tolerance_px:
-            raise ValueError(f'{key.upper()} 补偿复拍残差 {residual:.2f} CCD px 超限，不能应用。')
-        if staged:
-            emit('log',message=key.upper()+' · 在补偿位置独立验证 9×9 全部 81 点。')
-            held,_ = grid(key+'_verify_81',white,bg,key,delta,81)
-            solution = staged_solution(c,checked,info['matrix'],held)
-            if np.linalg.norm(grid_center(held)-center)>config.align_tolerance_px:
-                raise ValueError(key.upper()+' 9×9 中心相对 DMD 基准超限。')
-            profile = array_profile(c,None,bg.shape,solution,staged_details(initial),exposure)
-            profile['alignment_layer'] = key
-            validate_profile(profile,c,raw_shape=bg.shape)
-            row.update(geometry=profile,verification_max_px=max(profile['validation_errors_px']))
-        elif fine_count == 81:
-            row['verified_quad_ccd_px'] = checked[[0,0,8,8], [0,8,8,0]].tolist()
-        else:
-            row['verified_quad_ccd_px'] = roi_info(info['matrix'],c,bg.shape)['quad']
-        row['verified_center_ccd_px'] = grid_center(checked).tolist()
+        axis_error = axis_residual(info['matrix'],ref_matrix,span)
+        if max(residual,axis_error)>config.align_tolerance_px:
+            raise ValueError(f'{key.upper()} 补偿复拍中心偏差 {residual:.2f} px，方向偏差 {axis_error:.2f} px，超过允许误差。')
+        held,_ = grid('verify_81',81)
+        solution = staged_solution(c,checked,info['matrix'],held)
+        if np.linalg.norm(grid_center(held)-center)>config.align_tolerance_px:
+            raise ValueError(key.upper()+' 9×9 验证中心超限。')
+        target = replace(config.alignment_target(key),**{distance:selected})
+        profile = array_profile(c,None,bg.shape,solution,staged_details(coarse),exposure,target)
+        profile.update(alignment_layer=key, theory_distance_mm=theory, configured_distance_mm=getattr(config,distance))
+        validate_profile(profile,target,raw_shape=bg.shape)
         previous = [baseline[key+'Offset'+axis+'SpinBox'] for axis in 'XY']
-        row.update(previous_panel_px=previous, proposed_panel_px=[a+b for a,b in zip(previous,delta)],
-                   verified_error_ccd_px=residual)
+        row.update(geometry=profile, previous_panel_px=previous, proposed_panel_px=[a+b for a,b in zip(previous,location)],
+            orientation=orientation, verified_axis_error_px=axis_error, verified_error_ccd_px=residual,
+            verified_center_ccd_px=grid_center(checked).tolist(), verified_matched=int(np.isfinite(checked[:,0]).sum()),
+            locked_exposure_us=exposure,focus_distance_mm=selected,theory_distance_mm=theory,focus_error_mm=selected-theory,
+            verification_max_px=max(profile['validation_errors_px']))
         layers[key] = row
-    exposure = reference_exposure
-    repeat,_ = grid('dmd_reference_verify',reference,dark_frame)
-    movement(ref_grid,repeat,config.align_tolerance_px)
-    if np.linalg.norm(repeat[4,4]-center)>config.align_tolerance_px:
-        raise ValueError('DMD 基准中心复拍发生漂移，请稳定光路后重测。')
-    report = dict(schema=1,kind='dmd_slm_alignment',reference_ccd_px=center.tolist(),layers=layers,
-                  raw_shape=list(dark_frame.shape[:2]), reference_quad_ccd_px=dmd_reference_quad(ref_grid),
-                  reference_exposure_us=reference_exposure, probe_size_um=probe_size,
-                  array_count=config.array_count, array_mode=config.array_mode,
-                  status='verified_pending_confirmation',hardware=job['hardware'])
-    if staged:
-        # The profiles were measured at the proposed offsets, not the restored originals.
-        settings = dict(baseline)
-        for key,row in layers.items():
-            for axis,value in zip('XY',row['proposed_panel_px']):
-                settings[key+'Offset'+axis+'SpinBox'] = value
-        for row in layers.values():
-            row['geometry']['hardware'] = dict(job['hardware'],settings=settings)
+    exposure = ref_exposure
+    final_bg,_ = relay('dmd_dark_verify',dark)
+    repeat,_ = relay('dmd_reference_verify',reference)
+    _,_,ids,xy,_ = match_reference(dmd,repeat,final_bg)
+    if (center_id not in ids or np.linalg.norm(xy[ids==center_id][0]-center)>config.align_tolerance_px
+            or np.linalg.norm(project(ref_matrix,points(dmd)[ids])-xy,axis=1).max()>config.align_tolerance_px):
+        raise ValueError('DMD 基准复拍发生漂移，请稳定光路后重测。')
+    settings = dict(baseline)
+    for key,row in layers.items():
+        settings.update(row['orientation'])
+        for axis,value in zip('XY',row['proposed_panel_px']):
+            settings[key+'Offset'+axis+'SpinBox'] = value
+    for row in layers.values():
+        row['geometry']['hardware'] = dict(job['hardware'],settings=settings)
+    report = dict(schema=2,kind='dmd_slm_alignment',reference_ccd_px=center.tolist(),layers=layers,
+        reference_pattern_size_px=list(shape[::-1]),reference_size_px=image_size,reference_quad_ccd_px=ref_quad,
+        reference_centers_ccd_px=ref_xy.tolist(),reference_matched_ids=(ref_ids+1).tolist(),
+        reference_matrix=ref_matrix.tolist(),reference_focus=focus, reference_exposure_us=ref_exposure,
+        raw_shape=list(background.shape[:2]),array_count=0,array_mode=config.array_mode,
+        status='verified_pending_confirmation',hardware=job['hardware'])
     path = root/'alignment.json'
-    path.write_text(json.dumps(report,ensure_ascii=False,indent=2,allow_nan=False),encoding='utf-8')
-    emit('result',path=str(path),message='两片 SLM 补偿复拍通过，等待确认。')
+    path.write_text(json.dumps(report,ensure_ascii=False,indent=2,allow_nan=False),encoding='utf8')
+    emit('result',path=str(path),message='DMD 基准与两片 SLM 方向、中心复拍通过，等待确认。')
     return report

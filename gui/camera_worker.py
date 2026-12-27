@@ -8,6 +8,7 @@ import time
 from argparse import Namespace
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
 
 import cv2
 import numpy as np
@@ -126,9 +127,10 @@ class CaptureRequest:
     deadline: float
     cancelled: threading.Event = field(default_factory=threading.Event)
     discard_frames: int = 0
+    measurements: Callable | None = None
 
 
-def save_capture(request, image, metadata):
+def save_capture(request, image, metadata, raw=None):
     """Exclusive creation by default prevents silent loss of existing samples."""
     request.path.parent.mkdir(parents=True, exist_ok=True)
     ok, data = cv2.imencode('.png', image)
@@ -139,6 +141,8 @@ def save_capture(request, image, metadata):
     if request.manifest:
         entry = {**request.metadata, **metadata, 'file': request.path.name,
                  'saved_at': time.time(), 'shape': list(image.shape), 'dtype': str(image.dtype)}
+        if request.measurements:
+            entry.update(request.measurements(raw if raw is not None else image, metadata))
         with (request.path.parent / 'captures.jsonl').open('a', encoding='utf-8') as handle:
             handle.write(json.dumps(entry, ensure_ascii=False) + '\n')
 
@@ -460,7 +464,7 @@ class CameraWorker(QtCore.QThread):
                         try:
                             if last_frame_at > request.deadline:
                                 raise TimeoutError(f'采集窗口已过期：{request.path.name}')
-                            save_capture(request, image, metadata)
+                            save_capture(request, image, metadata, current_raw)
                             self.captured.emit(str(request.path))
                             self.finish_capture(request, True)
                         except Exception as exc:

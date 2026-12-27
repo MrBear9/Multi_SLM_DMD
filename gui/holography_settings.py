@@ -250,9 +250,14 @@ class HolographySettings(QtCore.QObject):
             text = '请选择单片 SLM 标定。'
         else:
             try:
-                for probe in config.calibration_probes():
+                layer = config.dot_probe()
+                for probe in layer.calibration_probes():
                     prepare_probe(probe, shifted=bool(config.array_count))
-                text = f'完整目标 {config.target_width_um:g} × {config.target_height_um:g} μm。'
+                h,w = layer.shape(layer.mode)
+                text = (f'点阵口径 {w}×{h} px · 跨度 {layer.target_width_um:g}×{layer.target_height_um:g} μm。'
+                        f'目标 {config.target_width_um:g}×{config.target_height_um:g} μm。')
+                if layer.target_width_um < config.target_width_um or layer.target_height_um < config.target_height_um:
+                    text += '目标边缘为外推估算。'
                 text += ('先采集整幅点阵，再用第二幅点阵核验方向。' if config.array_count else
                          '25 点确定方向，49 点拟合，9×9 独立验证。')
             except ValueError as exc:
@@ -428,7 +433,9 @@ class HolographySettings(QtCore.QObject):
         if self.aligned and config.mode=='dual' and config.operation=='alignment':
             # SLM2 is the output-side reference, never a dual-layer calibration.
             profile = self.aligned['slm2']
-            config = config.alignment_probe('slm2')
+            config = config.alignment_target('slm2')
+            measured = profile['signature']
+            config = replace(config,target_width_um=measured['target_width_um'],target_height_um=measured['target_height_um'])
             if config.array_focus_scan and 'focus_distance_mm' in profile:
                 config.slm2_distance_mm = profile['focus_distance_mm']
             return config, profile, True
@@ -508,6 +515,8 @@ class HolographySettings(QtCore.QObject):
                 elif profile is self.aligned.get(config.mode) and profile is not self.profile:
                     state = f'待应用对准结果 · 同步实测范围 {size} 和距离 {getattr(config,config.mode+"_distance_mm"):g} mm'
             orientation = f"{info['rotation_deg']:+.2f}° · "+('镜像' if info['mirrored'] else '无镜像')
+            if profile.get('probe_span_um'):
+                state += ' · 目标 ROI 外推估算，边缘未实测'
             u.geometryCoverageDisplay.setText(coverage+' · 旋转 '+orientation)
             if not profile.get('validated'):
                 validate_profile(profile,config,hardware=self.current_hardware())
@@ -557,8 +566,9 @@ class HolographySettings(QtCore.QObject):
                     with QtCore.QSignalBlocker(getattr(u,name)):
                         getattr(u,name).setValue(getattr(config,name))
             distance = config.mode+'_distance_mm'
-            with QtCore.QSignalBlocker(getattr(u,distance)):
-                getattr(u,distance).setValue(getattr(config,distance))
+            if 'configured_distance_mm' not in self.pending:
+                with QtCore.QSignalBlocker(getattr(u,distance)):
+                    getattr(u,distance).setValue(getattr(config,distance))
             self.changed()
             validate_profile(self.pending,u.values().resolve_target_size(),hardware=self.current_hardware())
         self.profile = self.pending
@@ -589,12 +599,14 @@ class HolographySettings(QtCore.QObject):
                             raise ValueError('对准结果中的 SLM 归属不一致。')
                     # Older reports retained the DMD grid only in the capture directory.
                     measurement = Path(path).parent/'captures'/'dmd_reference'/'measurement.json'
-                    if 'reference_quad_ccd_px' not in profile and measurement.is_file():
+                    if 'reference_centers_ccd_px' not in profile and measurement.is_file():
                         from ..holography.alignment import dmd_reference_quad
                         try:
                             grid = np.asarray(json.loads(measurement.read_text(encoding='utf-8'))['centers_ccd_px'],float)
                             if grid.shape == (9,9,2) and np.isfinite(grid).all() and np.allclose(grid[4,4],profile['reference_ccd_px']):
-                                profile.update(reference_quad_ccd_px=dmd_reference_quad(grid),raw_shape=layers['slm1']['raw_shape'])
+                                profile.setdefault('reference_quad_ccd_px',dmd_reference_quad(grid))
+                                profile.setdefault('raw_shape',layers['slm1']['raw_shape'])
+                                profile['reference_centers_ccd_px'] = grid.reshape(-1,2).tolist()
                         except (ValueError,KeyError,TypeError,OSError):
                             pass
                 elif not all(profile['layers'][key].get('verified_quad_ccd_px') for key in layers):

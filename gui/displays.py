@@ -55,7 +55,7 @@ class DmdOutput(QtWidgets.QWidget):
 
 
 class DisplayAdapter:
-    def __init__(self, key, settings, paths, demo=False, *, occupied=()):
+    def __init__(self, key, settings, paths, demo=False, *, occupied=(), displays=()):
         self.key, self.demo = key, demo
         self.sdk = self.output = self.display = None
         self.geometry = None
@@ -70,12 +70,13 @@ class DisplayAdapter:
             elif key in ('dmd', 'slm2'):
                 index = settings[key + 'MonitorSpinBox']
                 self.display = zkwx_images.select_monitor(zkwx.enumerate_monitors(),
-                    None if index == -1 else index, occupied=occupied, label=key.upper())
+                    None if index == -1 else index, occupied=occupied, label=key.upper(), displays=displays)
                 if key == 'slm2':
                     self.sdk = zkwx.ZhongkeTimeoutSDK(input_path(settings['slm2SdkPathEdit']))
             else:
                 self.sdk = magic.HDSLM8BitSDK(input_path(settings['slm1SdkPathEdit']))
-                self.display = magic_images.select_display(self.sdk.list_displays(),
+                self.named_displays = self.sdk.list_displays()
+                self.display = magic_images.select_display(self.named_displays,
                     None if settings['slm1DisplaySpinBox'] == -1 else settings['slm1DisplaySpinBox'])
             self.geometry = (self.display.left, self.display.top, self.display.width, self.display.height)
             if not paths:

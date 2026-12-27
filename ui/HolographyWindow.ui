@@ -1402,7 +1402,7 @@ QPlainTextEdit {background:#17253a;color:#e1eeff;border:none;border-radius:6px;p
                  <item row="0" column="0" colspan="2">
                   <widget class="QComboBox" name="alignmentArrayComboBox">
                    <property name="toolTip">
-                    <string>几何标定与完整对准共用。自动模式先定向再拟合，最后独立验证。DMD 基准和自动模式下的独立测距沿用 9×9。</string>
+                    <string>几何标定可选自动分阶段或单一点数。自动模式先定向再拟合，最后独立验证。</string>
                    </property>
                    <item>
                     <property name="text">
@@ -1794,33 +1794,10 @@ QPlainTextEdit {background:#17253a;color:#e1eeff;border:none;border-radius:6px;p
                    </property>
                   </widget>
                  </item>
-                 <item row="5" column="0">
-                  <widget class="QLabel" name="alignScanLabel">
-                   <property name="text">
-                    <string>照明扫描每轴分区数</string>
-                   </property>
-                  </widget>
-                 </item>
-                 <item row="5" column="1">
-                  <widget class="QSpinBox" name="align_scan_count">
-                   <property name="minimum">
-                    <number>3</number>
-                   </property>
-                   <property name="maximum">
-                    <number>15</number>
-                   </property>
-                   <property name="value">
-                    <number>7</number>
-                   </property>
-                   <property name="toolTip">
-                    <string>7 表示每片扫描 7×7 块；两片共采 98 幅扫描图。分区越细，采集耗时及存储越大。</string>
-                   </property>
-                  </widget>
-                 </item>
                  <item row="6" column="0" colspan="2">
                   <widget class="QLabel" name="alignmentInstructions">
                    <property name="text">
-                    <string>固定扫描曝光和增益。先测 DMD 参考中心，再用局部光栅分别扫描两片 SLM，寻找能覆盖有效区的位置。随后在粗移位置加载所选点阵试移和复拍。DMD 始终使用 9×9 基准。测量结束恢复原画面，核对后再应用总补偿。</string>
+                    <string>DMD 用固定在 SLM2 面板中心的透镜微调焦距，49 点辅助成像建立方向基准。两片 SLM 分别实测聚焦距离，25 点定向，49 点精标，9×9 独立验证。核对焦距偏差和复拍结果后可应用旋转、翻转及平移。</string>
                    </property>
                    <property name="wordWrap">
                     <bool>true</bool>

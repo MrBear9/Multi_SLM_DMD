@@ -24,7 +24,7 @@ TASK_NOTES = {
     'geometry':'核对目标区域和聚焦距离，通过验证后再应用映射。',
     'registration':'选择已有结果和对应原图，采集并定位目标。',
     'feedback':'核对几何映射并固定曝光，优化后复拍验证。',
-    'alignment':'DMD 基准 → 逐片标定 → 复拍验证',
+    'alignment':'DMD 辅助成像 → 逐片聚焦标定 → 复拍验证',
     'calibrate':'核对几何映射、曝光与训练参数。',
     'lut':'请在第三页框选直线干涉条纹，然后读取 ROI。',
 }
@@ -353,12 +353,46 @@ class HolographyWindow(ExperimentWindow):
                 value = control.value()
             values[field.name] = value
         values.update(self.settings.values())
+        if values['operation'] == 'alignment':
+            values.update(array_count=0,array_focus_scan=True)
         if values['operation'] == 'direct' and values['image_region'] == 'configured' and not self.settings.legacy_direct_scope:
             values['direct_full_panel'] = False
         if values['mode']=='dual' and values['operation']=='feedback':
             # A single-panel seed is not an input to this job. Keep the editor intact.
             values.update(seed_result='',score_border_px=0)
         return HolographyConfig(**values, seed=self.seed)
+
+    def sync_input_sizes(self, owner=None):
+        """Use the imported source, never the temporary test, rotated bitmap or panel canvas."""
+        w = self.controller.window
+        changed = False
+        for key in (owner,) if owner else w.paths:
+            size = w.inputs.source_sizes.get(key) if w.paths[key] else None
+            if size and w.demo_directory and Path(w.paths[key][0]).is_relative_to(w.demo_directory.name):
+                size = None
+            controls = ((self.referenceWidthSpinBox,self.referenceHeightSpinBox) if key == 'dmd'
+                        else (getattr(self,key+'_width'),getattr(self,key+'_height')))
+            if size is None:
+                prefix = 'reference' if key == 'dmd' else key
+                size = tuple(getattr(HolographyConfig,prefix+'_'+axis) for axis in ('width','height'))
+            if not all(box.minimum() <= value <= box.maximum() for box,value in zip(controls,size)):
+                self.log.appendPlainText(f'{key.upper()} 输入尺寸超出光路参数范围，保留原设置。')
+                continue
+            for axis,box,value in zip(('width','height'),controls,size):
+                if box.value() == value:
+                    continue
+                if key != 'dmd':
+                    points = getattr(self,key+'_controls_'+axis)
+                    if points.value() == box.value():
+                        with QtCore.QSignalBlocker(points):
+                            points.setValue(value)
+                with QtCore.QSignalBlocker(box):
+                    box.setValue(value)
+                changed = True
+        if changed:
+            self.settings.changed()
+            self.update_direct_summary()
+            w.ccd_detail.geometry_overlay.input_changed(self.values())
 
     def set_values(self, config):
         self.keep_exposure_choice()
@@ -476,6 +510,7 @@ class HolographyWindow(ExperimentWindow):
                 if not valid:
                     raise ValueError('无效的全息预览参数：'+key)
             self.set_values(config)
+            self.sync_input_sizes()
             self.sync_camera_levels(self.controller.window.camera_parameters)
             for key, value in environment.items():
                 getattr(self, key).setText(value)
@@ -704,6 +739,8 @@ class HolographyWindow(ExperimentWindow):
             parent.layout().insertWidget(0,self.arrayPanel)
             self.arrayPanel.show()
         full = CONTROLS['array_mode'][1].index('full')
+        self.alignmentArrayComboBox.setVisible(not aligning)
+        self.array_focus_scan.setVisible(not aligning)
         self.arrayModeComboBox.model().item(full).setEnabled(not aligning)
         if aligning and self.arrayModeComboBox.currentIndex()==full:
             self.arrayModeComboBox.setCurrentIndex(CONTROLS['array_mode'][1].index('split'))

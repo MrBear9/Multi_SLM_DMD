@@ -105,7 +105,7 @@ class LiveInputs:
         if paths is None:
             paths = w.paths[key]
         path = paths[index]
-        expected = self.source_sizes.get(key) if paths is w.paths[key] else None
+        expected = self.source_sizes.get(key) if key != 'dmd' and paths is w.paths[key] else None
         try:
             size = verify_frame(key, path, expected)
             return w.prepare_frame(key, index, values, path=path), size
@@ -117,10 +117,9 @@ class LiveInputs:
         frame, size = prepared
         w.paths[key], w.indices[key] = paths, index
         w.retry_indices.pop(key, None)
-        if key != 'dmd':
-            self.source_sizes[key] = size
-            if key in w.devices:
-                w.devices[key].source_size = size
+        self.source_sizes[key] = size
+        if key != 'dmd' and key in w.devices:
+            w.devices[key].source_size = size
         spin = getattr(w, key + 'FrameSpinBox')
         with QtCore.QSignalBlocker(spin):
             spin.setRange(1, len(paths))
@@ -128,6 +127,8 @@ class LiveInputs:
         getattr(w, key + 'TotalFramesLabel').setText(f'/ {len(paths)}')
         self.tests.pop(key, None)
         w.publish_frame(key, frame)
+        if w.holography.dialog:
+            w.holography.dialog.sync_input_sizes(key)
 
     def import_safely(self, selections):
         try:
@@ -238,6 +239,8 @@ class LiveInputs:
                     label.setToolTip(str(exc))
         for key in keys:
             field = self.field(key)
+            if not w.paths[key] and w.holography.dialog:
+                w.holography.dialog.sync_input_sizes(key)
             saved = self.remembered_tests.get(field)
             if not saved:
                 continue
@@ -291,11 +294,9 @@ class LiveInputs:
         configure = None
         manual = None
         focus = None
-        imaging = reference = None
+        imaging = None
         if key in ('dmd', 'slm2'):
             menu.addSeparator()
-            if key == 'dmd':
-                reference = menu.addAction('DMD 基准标定（9×9）')
             imaging = menu.addAction('DMD 辅助成像（SLM2 自动微调）')
         if key in ('slm1','slm2'):
             menu.addSeparator()
@@ -316,8 +317,6 @@ class LiveInputs:
         action = menu.exec_(getattr(w, key + 'TestPatternButton').mapToGlobal(QtCore.QPoint(0, 0)))
         if imaging is not None and action == imaging:
             w.guard(w.holography.start_imaging)
-        elif reference is not None and action == reference:
-            w.guard(partial(w.holography.start_imaging, assisted=False))
         elif focus is not None and action == focus:
             w.guard(partial(w.holography.start, focus_key=key))
         elif manual is not None and action == manual:

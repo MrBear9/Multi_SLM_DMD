@@ -1,6 +1,7 @@
 """Physical target coordinates (micrometres) to untransformed camera pixels."""
 import math
 import copy
+from dataclasses import replace
 import cv2
 import numpy as np
 
@@ -114,7 +115,12 @@ def validate_profile(profile, config, hardware=None, raw_shape=None):
     if profile.get('alignment_layer') == config.mode and config.mode in ('slm1','slm2'):
         # Applying the other layer's measured distance does not move this layer's plane.
         inactive = 'slm2_distance_mm' if config.mode=='slm1' else 'slm1_distance_mm'
-        expected[inactive] = profile.get('signature',{}).get(inactive)
+        if 'configured_distance_mm' in profile:
+            active = config.mode+'_distance_mm'
+            if expected[active] in (profile['configured_distance_mm'],profile['theory_distance_mm']):
+                expected[active] = profile['focus_distance_mm']
+        else:
+            expected[inactive] = profile.get('signature',{}).get(inactive)
     if profile.get('signature') != expected:
         raise ValueError('几何标定与当前 SLM、距离、目标尺寸或成像设置不一致，请重新标定。')
     matrix = np.asarray(profile.get('matrix'), float)
@@ -151,7 +157,14 @@ def validate_profile(profile, config, hardware=None, raw_shape=None):
         from .geometry_limits import array_axes
         if profile.get('stages') != [25,49,81] or not 37 <= training.size <= 49 or errors.size != 81:
             raise ValueError('缺少 25 点粗标、49 点精标或 9×9 验证记录。')
-        held = np.stack(np.meshgrid(*array_axes(config)),axis=-1).reshape(-1,2)
+        probe = config
+        if 'probe_span_um' in profile:
+            span = np.asarray(profile['probe_span_um'], float)
+            if (span.shape != (2,) or not np.isfinite(span).all() or np.any(span <= 0)
+                    or np.any(span > [config.target_width_um,config.target_height_um])):
+                raise ValueError('点阵实测跨度无效。')
+            probe = replace(config,target_width_um=span[0],target_height_um=span[1])
+        held = np.stack(np.meshgrid(*array_axes(probe)),axis=-1).reshape(-1,2)
         frames = profile.get('camera_px',[])
         if len(frames) != 2 or np.shape(frames[1]) != (81,2):
             raise ValueError('9×9 独立验证坐标不完整。')

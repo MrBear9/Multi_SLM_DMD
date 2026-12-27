@@ -104,11 +104,12 @@ def lock_array_exposure(config, job, folder, capture, patterns, emit):
         note = '（已到最低曝光）' if item['at_minimum'] else ''
         emit('log', message=f"预检 {item['exposure_us']:g} μs{note}，峰值 {peak:.1%}，近饱和 {clipped:.3%}。")
         (folder/'exposure_preparation.json').write_text(json.dumps(records,indent=2), encoding='utf-8')
+    roi = config.lut_roi if lut else {} if reference else config.geometry_search_roi
     exposure = prepare_exposure(capture, patterns,
         camera['exposure'], limits,
-        config.camera_white,.65 if lut else config.geometry_exposure_target,config.lut_roi if lut else config.geometry_search_roi,
+        config.camera_white,.65 if lut else config.geometry_exposure_target,roi,
         record, purpose='lut' if lut else 'reference' if reference else 'array', config=config)
-    label = 'LUT' if lut else 'DMD 基准和照明扫描' if reference else config.mode.upper()+' 点阵'
+    label = 'LUT' if lut else 'DMD 辅助成像基准' if reference else config.mode.upper()+' 点阵'
     emit('log',message=f'{label}锁定曝光 {exposure:g} μs。')
     return exposure
 

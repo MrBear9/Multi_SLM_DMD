@@ -100,6 +100,7 @@ class HolographyController(QtCore.QObject):
         from .holography_window import HolographyWindow
         if self.dialog is None:
             self.dialog = HolographyWindow(self)
+            self.dialog.sync_input_sizes()
         return self.dialog
 
     def phase_test_config(self, key, probe):
@@ -110,16 +111,12 @@ class HolographyController(QtCore.QObject):
         return replace(self.ensure_dialog().values(), mode=key, geometry_probe=probe)
 
     def array_test_config(self, key, count, method):
-        from ..holography.geometry_limits import probe_scale
         settings = self.ensure_dialog().values()
-        # Only complete alignment needs a common span across both panels.
+        # Use the full-path propagation distance and the selected panel’s probe span.
         if settings.operation == 'alignment':
             probe = replace(settings, mode='dual').resolve_target_size().alignment_probe(key)
         else:
-            probe = replace(settings, mode=key).resolve_target_size()
-            scale = probe_scale([probe])
-            probe.target_width_um *= scale
-            probe.target_height_um *= scale
+            probe = replace(settings, mode=key).resolve_target_size().dot_probe()
         pitch = (settings.propagation_pitch(key) if key in settings.active_slms
                  else getattr(settings, key+'_pitch_um'))
         # Serialize only inputs that can affect this phase. Changing camera
@@ -150,16 +147,16 @@ class HolographyController(QtCore.QObject):
                         ccdAutoExposureCheckBox=w.camera_parameters.get('auto', False))
         return settings
 
-    def start_imaging(self, *, assisted=True):
+    def start_imaging(self):
         from ..holography.acquisition import sync_levels
-        from ..holography.dmd_imaging import focal_length
+        from ..holography.dmd_imaging import focal_length, imaging_probe
         w = self.window
         w.inputs.check_idle()
         if self.active:
             raise ValueError('请先完成当前全息任务。')
         if w.network_dmd() is not None or 'dmd' not in w.devices:
             raise ValueError('请连接普通显示器 DMD。')
-        if assisted and 'slm2' not in w.devices:
+        if 'slm2' not in w.devices:
             raise ValueError('辅助成像需要普通显示器 DMD 和 SLM2。')
         if w.demo or not w.camera_ready or w.camera is None or not w.camera.isRunning():
             raise ValueError('请连接真实 CCD 并等待采集就绪。')
@@ -169,7 +166,9 @@ class HolographyController(QtCore.QObject):
                     geometry_search_roi={}, average_frames=1)
         packet = w.camera_preview_packet
         sync_levels(c, w.camera_parameters, packet[0] if packet else None)
-        nominal = focal_length(c) if assisted else None
+        c = imaging_probe(c)
+        c.array_count = 49 if c.array_count == 49 else 25
+        nominal = focal_length(c)
         dmd = w.devices['dmd'].display
         if not (64 <= c.align_dmd_width <= dmd.width and 64 <= c.align_dmd_height <= dmd.height):
             raise ValueError('DMD 参考区域尺寸无效或超出面板。')
@@ -180,17 +179,11 @@ class HolographyController(QtCore.QObject):
         settings = self.hardware_settings()
         self.bridge.directory = tempfile.TemporaryDirectory(prefix='dmd_imaging_')
         task = DmdImagingTask(c, Path(self.bridge.directory.name), settings, w.camera_parameters.copy(), self)
-        task.assisted = assisted
         self.capture_task = self.bridge.task = task
         self.focus_only, self.stopping = True, False
         ui.hide()
         panel = w.ccd_detail.focus
-        if assisted:
-            panel.begin_imaging(c, nominal)
-        else:
-            panel.open_test('退出基准标定')
-            panel.target.setText('DMD 基准标定 · 9×9 点阵')
-            panel.display('正在测量 DMD 基准…')
+        panel.begin_imaging(c, nominal)
         task.requested.connect(self.bridge.dispatch)
         task.progress.connect(panel.display)
         task.finished.connect(self.finish_imaging)
@@ -205,14 +198,18 @@ class HolographyController(QtCore.QObject):
         if not self.stopping and task.result is not None:
             f, warning = task.result
             if task.reference:
+                c = task.config
                 self.window.ccd_detail.geometry_overlay.remember_dmd(
                     *task.reference,self.hardware_signature(include_illumination=False),
-                    '辅助成像 ROI' if task.assisted else '基准 ROI')
-            message = f'保持焦距 {f:.3f} mm' if task.assisted else 'DMD 基准标定完成'
+                    '辅助成像 ROI', task.centers, True,
+                    [c.align_dmd_width,c.align_dmd_height],[c.reference_width,c.reference_height],matrix=task.mapping)
+            self.window.capture_export.hold_imaging(task)
+            message = f'暂留焦距 {f:.3f} mm · ROI 未更新' if warning else f'保持焦距 {f:.3f} mm'
             panel.display(message + ('  ·  '+warning if warning else ''),
                           '#ffcd75' if warning else '#63f7a5')
             # Keep the display reservation, without a polling thread, until exit.
             return
+        self.window.capture_export.held = None
         self.capture_task = self.bridge.task = None
         self.focus_only = False
         error = self.restore_hardware(task.settings)
@@ -232,7 +229,14 @@ class HolographyController(QtCore.QObject):
             packet = w.camera_preview_packet
             ui.sync_camera_levels(w.camera_parameters, packet[0] if packet else None)
         config = ui.values().resolve_target_size()
+        focus_target_um = None
         if focus_key:
+            # The probe may be narrowed by sampling bandwidth; keep the requested
+            # target so the preliminary outline extrapolates to it.
+            focus_target_um = [config.target_width_um, config.target_height_um]
+            active = w.inputs.preview.probes.get(focus_key)
+            if active and w.inputs.tests.get(focus_key,(None,None))[1] == active[0]:
+                config.array_count = active[1].array_count
             config = config.focus_probe(focus_key)
             # ToupTek already flushes its queue and drops the in-flight frame after settling.
             if w.camera_parameters.get('camera', {}).get('vendor') == 'ToupTek':
@@ -262,7 +266,8 @@ class HolographyController(QtCore.QObject):
             from ..holography.geometry_limits import validate_probe_bandwidth
             if config.geometry_method=='dot_array':
                 from ..holography.sparse import prepare_probe
-                for probe in config.calibration_probes():
+                layer = config if focus_key else config.dot_probe()
+                for probe in layer.calibration_probes():
                     prepare_probe(probe, shifted=bool(config.array_count and not focus_key))
             elif config.geometry_method=='probes':
                 validate_probe_bandwidth(config)
@@ -317,8 +322,10 @@ class HolographyController(QtCore.QObject):
             for key in config.active_slms:
                 display = w.devices[key].display
                 h, width = config.shape(key)
-                if config.operation == 'alignment' or (config.operation == 'geometry' and config.geometry_method == 'dot_array'):
-                    h, width = config.array_shape(key)
+                if config.operation == 'alignment':
+                    h, width = config.alignment_probe(key).array_shape(key)
+                elif config.operation == 'geometry' and config.geometry_method == 'dot_array':
+                    h, width = layer.array_shape(key)
                 if h > display.height or width > display.width:
                     raise ValueError(key+' 有效相位尺寸超过当前面板。')
             if config.operation == 'lut':
@@ -338,6 +345,8 @@ class HolographyController(QtCore.QObject):
         job = {'config': asdict(config), 'output': str(root), 'hardware': hardware}
         if focus_key:
             job['focus_only'] = True
+            if focus_target_um:
+                job['focus_target_um'] = focus_target_um
         job_path = root/'job.json'
         job_path.write_text(json.dumps(job, ensure_ascii=False, indent=2), encoding='utf-8')
         if config.live:
@@ -463,6 +472,14 @@ class HolographyController(QtCore.QObject):
             if not self.focus_only or not self.hardware_active or self.capture_task is not None:
                 raise ValueError('当前任务无法进入聚焦监测。')
             self.window.ccd_detail.focus.hold(message['report'])
+            if message['report'].get('roi_warning'):
+                overlay = self.window.ccd_detail.geometry_overlay
+                overlay.preliminary.pop(self.config.mode,None)
+                overlay.cache_key = None
+                overlay.refresh()
+            elif message['report'].get('roi_estimate'):
+                self.window.ccd_detail.geometry_overlay.remember_focus(
+                    message['report'], self.hardware_signature(include_illumination=False))
             self.start_capture(self.original, message)
         elif kind == 'geometry_exposure_locked':
             if self.stopping or self.process_done:
@@ -518,22 +535,26 @@ class HolographyController(QtCore.QObject):
                 raise ValueError('请先完成当前定位图的框选。')
             paths = message['paths']
             aligning = self.config.operation == 'alignment'
+            if aligning and message.get('alignment_protocol') != 2:
+                raise ValueError('当前外部 worker 未支持 DMD 辅助成像对准。请在“文件与环境”选择本版的 holography/worker.py。')
             expected = set(self.config.active_slms) | ({'dmd'} if aligning else set())
             if set(paths) != expected:
                 raise ValueError('训练请求与所选 SLM 不一致。')
             paths = {key:str(self.safe_path(path)) for key,path in paths.items()}
-            native_layer = message.get('native_scan_layer')
-            if native_layer is not None and (not aligning or native_layer not in ('slm1','slm2') or 'panel_delta' in message):
-                raise ValueError('无效的面板照明扫描请求。')
+            relay = message.get('dmd_relay',False)
+            if relay and (not aligning or 'panel_delta' in message):
+                raise ValueError('无效的 DMD 辅助成像请求。')
             for key,path in paths.items():
                 with Image.open(path) as image:
                     size = (self.config.align_dmd_width,self.config.align_dmd_height) if key=='dmd' else self.config.shape(key)[::-1]
-                    if (self.config.operation == 'geometry' and self.config.geometry_method == 'dot_array'
-                            or aligning and key in message.get('panel_delta', {})):
-                        size = self.config.array_shape(key)[::-1]
-                    if key == native_layer:
-                        display = self.window.devices[key].display
-                        size = (display.width, display.height)
+                    if self.config.operation == 'geometry' and self.config.geometry_method == 'dot_array':
+                        probe = self.config if self.focus_only else self.config.dot_probe()
+                        size = probe.array_shape(key)[::-1]
+                    elif aligning and key in message.get('panel_delta', {}):
+                        size = self.config.alignment_probe(key).array_shape(key)[::-1]
+                    if relay and key == 'slm2':
+                        from ..holography.dmd_imaging import imaging_probe
+                        size = imaging_probe(replace(self.config,mode=key)).shape(key)[::-1]
                     if image.mode != 'L' or image.size != size:
                         raise ValueError('训练相位的尺寸或格式无效。')
             # A connected inactive SLM remains physically in the optical path;
@@ -546,10 +567,10 @@ class HolographyController(QtCore.QObject):
                         Image.new('L',(display.width,display.height),0).save(path)
                     paths[key] = str(path)
             settings = dict(self.original)
-            if native_layer is not None:
-                # The scan raster already locates the tile in native panel pixels.
+            if relay:
+                # Keep the auxiliary imaging lens in fixed panel coordinates, including the drift check.
                 for suffix in ('RotationSpinBox','HorizontalFlipCheckBox','VerticalFlipCheckBox','OffsetXSpinBox','OffsetYSpinBox'):
-                    settings[native_layer+suffix] = 0
+                    settings['slm2'+suffix] = 0
             if 'panel_delta' in message:
                 delta = message['panel_delta']
                 if not aligning or not isinstance(delta,dict) or len(delta)!=1:
@@ -565,6 +586,15 @@ class HolographyController(QtCore.QObject):
                     if not widget.minimum()<=value<=widget.maximum():
                         raise ValueError('建议偏移超出面板控件范围。')
                     settings[field] = value
+                if 'panel_orientation' in message:
+                    from ..utils.image_transforms import ImageTransform
+                    settings.update(self.checked_orientation(key,message['panel_orientation']))
+                    width,height = ImageTransform.from_settings(settings,key).output_size(self.config.shape(key)[::-1])
+                    panel = self.window.devices[key].display
+                    x = (panel.width-width)//2+settings[key+'OffsetXSpinBox']
+                    y = (panel.height-height)//2+settings[key+'OffsetYSpinBox']
+                    if x<0 or y<0 or x+width>panel.width or y+height>panel.height:
+                        raise ValueError(f'{key.upper()} 方向或试移会裁掉有效区，请调整面板方向、尺寸或试移量。')
             if 'exposure_us' in message:
                 if self.config.operation != 'geometry' and not self.config.prepares_exposure:
                     raise ValueError('当前任务不允许调整曝光。')
@@ -699,34 +729,25 @@ class HolographyController(QtCore.QObject):
                 if (result.get('array_count', 81) != self.config.array_count
                         or result.get('array_mode') != self.config.array_mode):
                     raise ValueError('精修点阵与任务设置不符，请检查外部 worker 版本。')
-                staged = self.config.array_count == 0
-                label = '25 点粗标 → 49 点精标 → 9×9 验证' if staged else f'精修与复拍 {self.config.array_count} 点'
-                lines = ['DMD 9×9 基准 · SLM '+label]
-                for key in ('slm1','slm2'):
-                    row = result['layers'][key]
-                    x,y = row['delta_panel_px']
+                focus = result['reference_focus']
+                lines = [f'DMD · 49 点辅助成像　透镜焦距 {focus["selected_mm"]:.3f} mm，'
+                         f'理论 {focus["theory_mm"]:.3f} mm，偏差 {focus["error_mm"]:+.3f} mm。']
+                for key,row in result['layers'].items():
+                    direction = self.checked_orientation(key,row['orientation'])
                     px,py = row['proposed_panel_px']
-                    ex,ey = row['error_ccd_px']
-                    cx,cy = row['coarse_delta_px']
-                    fx,fy = row['fine_delta_px']
-                    lines.append(f'{key.upper()}　粗移 ({cx:+d}, {cy:+d}) + 精修 ({fx:+d}, {fy:+d}) = 总补偿 ({x:+d}, {y:+d}) 面板 px　→　X {px}、Y {py}。'
-                                 f'粗移后中心偏差 ({ex:+.1f}, {ey:+.1f}) CCD px，复拍残差 {row["verified_error_ccd_px"]:.2f} CCD px，'
-                                 f'预计照明响应为最佳位置的 {row["relative_illumination_score"]:.1%}。')
-                    if 'focus_distance_mm' in row:
-                        lines[-1] += f' 聚焦距离 {row["focus_distance_mm"]:g} mm。'
-                    if row.get('locked_exposure_us') is not None:
-                        lines[-1] += f' 点阵曝光 {row["locked_exposure_us"]:g} μs。'
-                    if staged:
-                        if row['geometry'].get('stages') != [25,49,81]:
-                            raise ValueError('缺少分阶段标定记录，请检查外部 worker 版本。')
-                        lines[-1] += f' 精标 {row["verified_matched"]}/49 点，81 点最大误差 {row["verification_max_px"]:.2f} px。'
-                    elif self.config.array_count != 81:
-                        lines[-1] += f' 复拍匹配 {row["verified_matched"]}/{self.config.array_count} 点。'
+                    flips = '、'.join(label for field,label in [('Horizontal','水平'),('Vertical','垂直')]
+                                    if direction[key+field+'FlipCheckBox']) or '无'
+                    lines.append(f'{key.upper()}　实测聚焦 {row["focus_distance_mm"]:.3f} mm，理论 {row["theory_distance_mm"]:.3f} mm，'
+                                 f'偏差 {row["focus_error_mm"]:+.3f} mm。'
+                                 f'　X {px}、Y {py} px，旋转 {direction[key+"RotationSpinBox"]:+.1f}°，翻转 {flips}。'
+                                 f'　中心 / 方向残差 {row["verified_error_ccd_px"]:.2f} / {row["verified_axis_error_px"]:.2f} px，'
+                                 f'精标 {row["verified_matched"]}/49 点，81 点验证最大误差 {row["verification_max_px"]:.2f} px。')
                 self.dialog.alignmentSummary.setText('\n'.join(lines))
                 self.pending_alignment = result
                 self.window.ccd_detail.geometry_overlay.remember_dmd(
                     result.get('reference_quad_ccd_px'),result['reference_ccd_px'],
-                    result.get('raw_shape'),result['hardware'])
+                    result.get('raw_shape'),result['hardware'],centers=result.get('reference_centers_ccd_px'),
+                    pattern_size=result.get('reference_pattern_size_px'),image_size=result.get('reference_size_px'),matrix=result.get('reference_matrix'))
             except (OSError,ValueError,KeyError,TypeError) as exc:
                 self.worker_error = '无法读取对准结果：'+str(exc)
                 success = False
@@ -756,6 +777,16 @@ class HolographyController(QtCore.QObject):
             if self.window.closing and self.window.camera is None:
                 self.window.close()
 
+    @staticmethod
+    def checked_orientation(key, values):
+        rotation = key+'RotationSpinBox'
+        flips = [key+side+'FlipCheckBox' for side in ('Horizontal','Vertical')]
+        if (not isinstance(values,dict) or set(values)!={rotation,*flips}
+                or type(values[rotation]) not in (int,float) or not -180 <= values[rotation] <= 180
+                or any(type(values[k]) is not bool for k in flips)):
+            raise ValueError('无效的面板方向补偿。')
+        return values
+
     def apply_alignment(self):
         from PyQt5 import QtWidgets
         from ..holography.geometry import geometry_hardware
@@ -764,7 +795,7 @@ class HolographyController(QtCore.QObject):
         if not result:
             raise ValueError('请先完成一次完整对准。')
         if QtWidgets.QMessageBox.question(self.dialog,'应用两片 SLM 的像素补偿',
-                self.dialog.alignmentSummary.text()+'\n\n将以上 X、Y 写入主界面并刷新两片 SLM，确认应用？',
+                self.dialog.alignmentSummary.text()+'\n\n将以上旋转、翻转和 X、Y 写入主界面并刷新两片 SLM，确认应用？',
                 QtWidgets.QMessageBox.Yes|QtWidgets.QMessageBox.No,QtWidgets.QMessageBox.No)!=QtWidgets.QMessageBox.Yes:
             return
         if (self.active or self.pending_alignment is not result or w.disconnecting or not w.camera_ready
@@ -775,7 +806,7 @@ class HolographyController(QtCore.QObject):
         current = self.dialog.values().resolve_target_size()
         for field in ('mode','wavelength_nm','gray_inverted','inter_slm_mm','slm1_distance_mm','slm2_distance_mm','target_width_um',
                       'target_height_um','slm1_width','slm1_height','slm2_width','slm2_height','slm1_pitch_um',
-                      'slm2_pitch_um','slm1_lut_source','slm2_lut_source','lut_profiles','align_dmd_width','align_dmd_height','align_tolerance_px','align_limit','align_step','align_scan_count','array_count',
+                      'slm2_pitch_um','slm1_lut_source','slm2_lut_source','lut_profiles','align_dmd_width','align_dmd_height','align_tolerance_px','align_limit','align_step','focus_range_percent','focus_coarse_step_mm','focus_fine_step_mm','array_count',
                       'array_mode','geometry_search_roi','geometry_auto_exposure','geometry_exposure_target','camera_white','array_focus_scan'):
             if getattr(current,field)!=getattr(self.config,field):
                 raise ValueError('光路或参考图案参数已改变，请重新测量。')
@@ -788,6 +819,7 @@ class HolographyController(QtCore.QObject):
         original = read_values(w)
         for key in ('slm1','slm2'):
             row = result['layers'][key]
+            changes.update(self.checked_orientation(key,row['orientation']))
             for i,axis in enumerate('XY'):
                 field = key+'Offset'+axis+'SpinBox'
                 value = row['proposed_panel_px'][i]
@@ -804,9 +836,10 @@ class HolographyController(QtCore.QObject):
             expected = self.hardware_signature()
             expected['settings'].update(changes)
             for key,row in result['layers'].items():
-                layer = current.alignment_probe(key)
+                layer = current.alignment_target(key)
                 if current.array_focus_scan:
-                    if not .899*getattr(layer,key+'_distance_mm') <= row['focus_distance_mm'] <= 1.101*getattr(layer,key+'_distance_mm'):
+                    low,high = layer.focus_bounds()
+                    if not low <= row['focus_distance_mm'] <= high:
                         raise ValueError('对准测距结果超出扫描范围。')
                     setattr(layer,key+'_distance_mm',row['focus_distance_mm'])
                 profiles[key] = row['geometry']
@@ -815,7 +848,10 @@ class HolographyController(QtCore.QObject):
             for field in changes:
                 widget = getattr(w,field)
                 with QtCore.QSignalBlocker(widget):
-                    widget.setValue(values[field])
+                    if field.endswith("CheckBox"):
+                        widget.setChecked(values[field])
+                    else:
+                        widget.setValue(values[field])
             if w.settings is not None:
                 w.settings.update({field:values[field] for field in changes})
         fields(changes)

@@ -64,18 +64,24 @@ def staged_details(coarse):
     return dict(stages=[25,49,81],coarse=coarse,orientation_source='coarse_25')
 
 
-def array_profile(config, hardware, shape, solution, details, exposure):
+def array_profile(config, hardware, shape, solution, details, exposure, target=None):
     matrix,training,validation,physical,measured = solution
-    roi = roi_info(matrix,config,shape)
+    target = target or config
+    distance = config.mode+'_distance_mm'
+    target = replace(target, **{distance:getattr(config,distance)})
+    roi = roi_info(matrix,target,shape)
     passed = max(training.max(),validation.max()) <= config.geometry_tolerance and roi['coverage'] >= .99999
     profile = dict(schema=1,array_mode=config.array_mode,locked_exposure_us=exposure,
                    array_count=config.array_count,probe_shape=list(config.array_shape(config.mode)),
                    kind='holography_geometry',method='dot_array',validated=bool(passed),
-                   matrix=matrix.tolist(),hardware=hardware,signature=signature(config),
+                   matrix=matrix.tolist(),hardware=hardware,signature=signature(target),
                    raw_shape=list(shape[:2]),roi=roi,training_errors_px=training.tolist(),
                    validation_errors_px=validation.tolist(),target_validation={'passed':bool(passed)},
                    physical_um=[p.tolist() for p in physical],camera_px=[p.tolist() for p in measured],
                    validation_rms_px=float(np.sqrt(np.mean(validation**2))),**details)
+    if (config.target_width_um,config.target_height_um) != (target.target_width_um,target.target_height_um):
+        profile['probe_span_um'] = [config.target_width_um,config.target_height_um]
+        profile['target_validation'] = dict(passed=False,extrapolated=True)
     if config.array_focus_scan:
         profile['focus_distance_mm'] = getattr(config, config.mode+'_distance_mm')
     return profile
@@ -83,6 +89,12 @@ def array_profile(config, hardware, shape, solution, details, exposure):
 
 def run_array(job, config, rpc, emit):
     key = config.mode
+    target = config
+    if not job.get('focus_only'):
+        config = config.dot_probe()
+        h,w = config.shape(key)
+        emit('log',message=f'{key.upper()} 点阵口径 {w}×{h} px，跨度 {config.target_width_um:g}×{config.target_height_um:g} μm，'
+             f'目标 ROI {target.target_width_um:g}×{target.target_height_um:g} μm。超出点阵的部分为外推估算。')
     root = Path(job['output'])
     staged = config.array_count == 0
     sparse = config.array_count in (25,49)
@@ -164,7 +176,7 @@ def run_array(job, config, rpc, emit):
     else:
         solution = solve(config, grids)
     matrix,training,validation,physical,measured = solution
-    profile = array_profile(config,job.get('hardware'),raw.shape,solution,details,exposure)
+    profile = array_profile(config,job.get('hardware'),raw.shape,solution,details,exposure,target)
     if sparse:
         from .sparse_matching import save_matches
         for i, label in enumerate(('array', 'direction')):
@@ -174,7 +186,7 @@ def run_array(job, config, rpc, emit):
     path.write_text(json.dumps(profile,ensure_ascii=False,indent=2,allow_nan=False),encoding='utf-8')
     if not profile['validated']:
         raise ValueError(f"点阵误差或覆盖未通过：验证最大 {validation.max():.2f} px，拟合最大 {training.max():.2f} px，覆盖 {profile['roi']['coverage']:.1%}。详见 geometry.json。")
-    validate_profile(profile,config)
+    validate_profile(profile,replace(target,**{key+'_distance_mm':getattr(config,key+'_distance_mm')}))
     label = '25 → 49 → 9×9' if staged else f'{config.array_count} 点'
     emit('result',path=str(path),message=f'{label} 标定完成，验证 {len(validation)} 点，最大误差 {validation.max():.2f} px。请核对后应用。')
     return profile

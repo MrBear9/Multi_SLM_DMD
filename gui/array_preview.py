@@ -12,7 +12,7 @@ def preview_white(ui, metadata, raw=None):
     return white_level(ui.camera_white.value() if ui else 255, metadata, raw)
 
 
-def recognize(raw, config):
+def recognize(raw, config, measurement=None):
     from ..holography.array_detection import candidates, regular_grid
     from ..holography.geometry import fit_mapping, project
     from ..holography.sparse_matching import match_layout
@@ -21,12 +21,20 @@ def recognize(raw, config):
     camera = candidates(raw, None, None, config)
     if config.array_count == 81:
         xy = regular_grid(camera).reshape(-1, 2)
+        ids = np.arange(len(xy))
         grid = np.indices((9, 9)).reshape(2, -1).T[:, ::-1]
         matrix = fit_mapping(grid, xy, 'affine')
         errors = np.linalg.norm(project(matrix, grid)-xy, axis=1)
     else:
-        _, errors, _, xy, _ = match_layout(config, camera)
+        _, errors, ids, xy, _ = match_layout(config, camera)
     over = errors > config.geometry_tolerance
+    if measurement is not None:
+        measurement.update(array_count=config.array_count, centers_ccd_px=xy.tolist(),
+                           matched_ids=(ids+1).tolist(), max_error_px=float(errors.max()),
+                           within_tolerance=not over.any())
+        middle = xy[ids == config.array_count//2]
+        if len(middle):
+            measurement['center_ccd_px'] = middle[0].tolist()
     dots = [(x, y, bad) for (x, y), bad in zip(xy, over)]
     text = f'{len(xy)}/{config.array_count} 点 · 最大偏差 {errors.max():.2f} px'
     if over.any():
@@ -62,23 +70,31 @@ class ArrayPreview:
         self.next_sample = 0.
         self.generation = object()
 
-    def update(self, w, raw, metadata):
-        probes = [(path, c) for key, (path, c) in self.probes.items()
+    def active_probe(self, w):
+        probes = [(key, path, c) for key, (path, c) in self.probes.items()
                   if key in w.devices and w.inputs.tests.get(key, (None, None))[1] == path]
-        if raw is None or len(probes) != 1 or w.holography.hardware_active:
-            if self.key is not None:
-                self.reset()
+        if len(probes) != 1 or w.holography.hardware_active:
             return
-        path, probe = probes[0]
+        owner, path, probe = probes[0]
         ui = w.holography.dialog
-        roi = ui.settings.search_roi
-        white = preview_white(ui, metadata, raw)
         from .holography_window import OPERATIONS, CONTROLS
         mapping = CONTROLS['geometry_mapping'][1][ui.geometryMappingComboBox.currentIndex()]
         limit = ui.geometry_spot_max_fwhm.value()
         aligning = OPERATIONS[ui.operation.currentIndex()] == 'alignment'
         tol = (ui.align_tolerance_px if aligning else ui.geometryToleranceSpinBox).value()
-        key = (path, raw.shape, raw.dtype, white, tol, roi, mapping, limit)
+        return owner, path, probe, dict(geometry_search_roi=ui.settings.search_roi, geometry_tolerance=tol,
+                                        geometry_mapping=mapping, geometry_spot_max_fwhm=limit,
+                                        camera_white=ui.camera_white.value())
+
+    def update(self, w, raw, metadata):
+        active = self.active_probe(w)
+        if raw is None or not active:
+            if self.key is not None:
+                self.reset()
+            return
+        owner, path, probe, options = active
+        options['camera_white'] = preview_white(w.holography.dialog, metadata, raw)
+        key = (owner, path, raw.shape, raw.dtype, options)
         if key != self.key:
             self.reset()
             self.key = key
@@ -101,7 +117,6 @@ class ArrayPreview:
                 self.status = f' · 点阵帧 {frame_id} · {text}'
         now = time.monotonic()
         if now >= self.next_sample:
-            config = replace(probe, camera_white=white, geometry_search_roi=roi, geometry_tolerance=tol,
-                             geometry_mapping=mapping, geometry_spot_max_fwhm=limit)
+            config = replace(probe, **options)
             self.pending = self.pool.submit(recognize, raw, config), self.generation, metadata.get('frame_id')
             self.next_sample = now + .8

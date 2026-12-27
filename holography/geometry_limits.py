@@ -1,13 +1,55 @@
 """Hardware sampling check for focal probes; no torch or full phase allocation."""
+from dataclasses import replace
 import math
 import numpy as np
 
 LIMIT = .48
 
 
-def alignment_probe_scale(config):
-    """Fit the common alignment array inside both SLMs' sampling limits."""
-    return probe_scale(config.alignment_layer(key) for key in ('slm1', 'slm2'))
+def probe_aperture(layer, distance, *, on_axis=False):
+    """Restrict only the test pupil when the input aperture cannot focus on axis."""
+    key = layer.mode
+    pitch = getattr(layer, key+'_pitch_um')
+    if min(pitch, distance, layer.wavelength_nm) <= 0:
+        raise ValueError(f'请核对 {key.upper()} 的像元间距、传播距离和波长。')
+    limit = 2*(LIMIT-1e-6)*layer.wavelength_nm*distance/pitch**2
+    h,w = layer.shape(key)
+    if max(w,h)-1 < limit:
+        return layer
+    # Leave room for off-axis spots, not just a single centre spot.
+    side = min(getattr(type(layer),key+'_width'), int(limit if on_axis else .6*limit))
+    if side < 8:
+        raise ValueError(f'{key.upper()} 可用测试口径不足，请核对实际距离与像元间距。')
+    return replace(layer, **{key+'_width':min(w,side),key+'_height':min(h,side)})
+
+
+def calibration_pupil(layer):
+    """Limit a dot pattern to the standard calibration area in device pixels."""
+    key = layer.mode
+    pitch = getattr(layer,key+'_pitch_um')
+    fields = {}
+    for axis in ('width','height'):
+        field = key+'_'+axis
+        limit = getattr(type(layer),field)
+        fields[field] = min(getattr(layer,field),limit)
+        if layer.sizing_mode == 'reference':
+            extent = 'target_'+axis+'_um'
+            fields[extent] = min(getattr(layer,extent),limit*pitch)
+    return replace(layer,**fields)
+
+
+def array_probe(layer):
+    """Keep the probe span fixed throughout this panel's sweep and verification."""
+    c = calibration_pupil(layer)
+    distance = c.mode+'_distance_mm'
+    near = c.focus_bounds()[0] if c.operation=='alignment' else getattr(c,distance)*(.9 if c.array_focus_scan else 1.)
+    pupil = probe_aperture(c,near)
+    width,height = pupil.target_width_um,pupil.target_height_um
+    scale = probe_scale([replace(pupil, **{distance:near})])
+    def span(value):
+        size = value*scale
+        return math.floor(size*1000)/1000 if layer.array_count == 0 and scale < 1 else size
+    return replace(pupil,sizing_mode='manual',target_width_um=span(width),target_height_um=span(height))
 
 
 def probe_scale(layers):
