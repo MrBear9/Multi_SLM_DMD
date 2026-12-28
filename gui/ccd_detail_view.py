@@ -68,6 +68,7 @@ class CcdDetailView(QtWidgets.QGraphicsView):
         self.roi_name = 'ROI 01'
         self.show_roi = True
         self.calibration_polygons = []
+        self.calibration_centers = ()
         self.calibration_axes = None
         self.dots = []
         self.draw_mode = False
@@ -161,10 +162,11 @@ class CcdDetailView(QtWidgets.QGraphicsView):
         self.viewport().update()
         self.roiChanged.emit(self.roi)
 
-    def set_calibration_polygons(self, polygons, axes=None):
+    def set_calibration_polygons(self, polygons, axes=None, centers=()):
         # Separate read-only raw-coordinate overlays; never become the editable ROI.
         self.calibration_polygons = polygons
         self.calibration_axes = axes
+        self.calibration_centers = centers
         self.viewport().update()
         self.viewChanged.emit()
 
@@ -224,6 +226,14 @@ class CcdDetailView(QtWidgets.QGraphicsView):
             painter.drawPolygon(polygon)
             if labels:
                 captions.append((painter.transform().map(polygon),color,label))
+        if labels and len(self.calibration_centers)>1:
+            painter.save()
+            transform = painter.transform()
+            painter.resetTransform()
+            for xy,color,radius in self.calibration_centers:
+                painter.setPen(QtGui.QPen(QtGui.QColor(color),1.5))
+                painter.drawEllipse(transform.map(QtCore.QPointF(*xy)),radius,radius)
+            painter.restore()
         if labels and self.calibration_axes:
             draw_calibration_axes(painter,self.calibration_axes)
         if captions:

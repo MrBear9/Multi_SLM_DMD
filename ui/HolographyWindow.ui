@@ -769,7 +769,7 @@ QPushButton:disabled:!checked {color:#98a7be}</string>
              <bool>true</bool>
             </property>
             <property name="textFormat">
-             <enum>Qt::PlainText</enum>
+             <enum>Qt::RichText</enum>
             </property>
            </widget>
           </item>
@@ -1757,14 +1757,14 @@ QPlainTextEdit {background:#17253a;color:#e1eeff;border:none;border-radius:6px;p
                  <item row="3" column="0">
                   <widget class="QLabel" name="alignLimitLabel">
                    <property name="text">
-                    <string>最大补偿量 / SLM px</string>
+                    <string>面板边缘预留 / px</string>
                    </property>
                   </widget>
                  </item>
                  <item row="3" column="1">
-                  <widget class="QSpinBox" name="align_limit">
+                  <widget class="QSpinBox" name="align_edge_margin">
                    <property name="minimum">
-                    <number>1</number>
+                    <number>0</number>
                    </property>
                    <property name="maximum">
                     <number>512</number>
@@ -1797,7 +1797,7 @@ QPlainTextEdit {background:#17253a;color:#e1eeff;border:none;border-radius:6px;p
                  <item row="6" column="0" colspan="2">
                   <widget class="QLabel" name="alignmentInstructions">
                    <property name="text">
-                    <string>DMD 用固定在 SLM2 面板中心的透镜微调焦距，49 点辅助成像建立方向基准。两片 SLM 分别实测聚焦距离，25 点定向，49 点精标，9×9 独立验证。核对焦距偏差和复拍结果后可应用旋转、翻转及平移。</string>
+                    <string>三台设备先测原位坐标。优先对准 DMD 原点，必要时平移 DMD 加载区域。按实际输入尺寸和面板边缘预留计算余量，复拍后确认应用。</string>
                    </property>
                    <property name="wordWrap">
                     <bool>true</bool>

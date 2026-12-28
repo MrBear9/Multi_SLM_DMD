@@ -11,7 +11,7 @@ class ExposureNotReady(ValueError):
     """Light level can change while the operator is adjusting the optical path."""
 
 
-def brightness(raw, white, roi=None, *, dark=0., lut=False):
+def brightness(raw, white, roi=None, *, dark=0., lut=False, bright_pixels=1):
     x,y,w,h=search_rect(roi,raw.shape)
     image=raw[y:y+h,x:x+w]
     if lut and image.ndim == 3:
@@ -22,7 +22,14 @@ def brightness(raw, white, roi=None, *, dark=0., lut=False):
     if not 0 <= dark < white or not np.isfinite(image).all() or maximum>white*1.01:
         raise ValueError(f'自动曝光：原始峰值 {maximum:g}，黑白电平 {dark:g}～{white:g}，请检查相机有效位深和采集值。')
     # Use a neighbourhood for the signal peak, but never smooth away clipping.
-    peak = float(cv2.GaussianBlur(image.astype(np.float32,copy=False),(3,3),.6).max())
+    smooth = cv2.GaussianBlur(image.astype(np.float32,copy=False),(3,3),.6)
+    if bright_pixels > 1:
+        ranked = smooth.ravel()
+        rank = min(bright_pixels,ranked.size)
+        ranked.partition(-rank)
+        peak = float(ranked[-rank])
+    else:
+        peak = float(smooth.max())
     peak = min(peak,maximum)
     return max(0., (peak-dark)/(white-dark)), float(np.mean(image>=white*.99))
 
@@ -41,7 +48,10 @@ def prepare_exposure(capture, phases, current, limits, white, target, roi, recor
             if config is not None:
                 white, dark = config.camera_white, config.camera_dark
             white = white_level(white, {}, raw)
-            peak,saturated=brightness(raw,white,roi,dark=dark,lut=purpose=='lut')
+            # A single glint can exceed every DMD spot. Meter a small group of
+            # bright pixels while still counting clipping on the unfiltered image.
+            peak,saturated=brightness(raw,white,roi,dark=dark,lut=purpose=='lut',
+                                      bright_pixels=25 if purpose=='reference' else 1)
             metrics.append({'peak_fraction':peak,'saturated_fraction':saturated})
             if readback is None:
                 raise ValueError('未收到实际曝光读回值，请核对采集程序。')

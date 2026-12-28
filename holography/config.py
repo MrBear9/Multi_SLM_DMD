@@ -102,7 +102,7 @@ class HolographyConfig:
     align_dmd_width: int = 640
     align_dmd_height: int = 640
     align_step: int = 8
-    align_limit: int = 64
+    align_edge_margin: int = 64
     align_tolerance_px: float = 2.
     geometry_independent_range: bool = False
     geometry_width_um: float = 1000.
@@ -178,6 +178,7 @@ class HolographyConfig:
     def from_dict(cls, values):
         data = dict(values)
         data.pop('align_scan_count',None)
+        data.pop('align_limit',None)
         for retired in ('stage_exposure_enabled', 'geometry_exposure_us', 'reconstruction_exposure_us'):
             data.pop(retired, None)
         # Feedback now verifies every proposed update; old intervals cannot
@@ -404,9 +405,9 @@ class HolographyConfig:
         for value in (self.align_dmd_width,self.align_dmd_height):
             if type(value) is not int or not 64 <= value <= 8192:
                 raise ValueError('DMD 参考宽高需要为 64～8192 个面板像素。')
-        if not (type(self.align_step) is int and type(self.align_limit) is int
-                and 1 <= self.align_step <= self.align_limit <= 512):
-            raise ValueError('偏移试移量须在 1 px 至最大补偿量之间，最大补偿量不超过 512 px。')
+        if not (type(self.align_step) is int and 1 <= self.align_step <= 512
+                and type(self.align_edge_margin) is int and 0 <= self.align_edge_margin <= 512):
+            raise ValueError('请核对试移量（1～512 px）及面板边缘预留（0～512 px）。')
         if not .05 <= self.align_tolerance_px <= 20:
             raise ValueError('请设置有效的 CCD 验证误差限值（0.05～20 px）。')
         for key in ('slm1','slm2'):

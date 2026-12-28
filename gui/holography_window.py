@@ -61,7 +61,10 @@ class HolographyWindow(ExperimentWindow):
         saved_worker = self.preferences.value('worker', '', type=str)
         self.workerPath.setText(saved_worker if saved_worker and Path(saved_worker).is_file()
                                 else str(self.bundled_worker))
-        self.outputPath.setText(self.preferences.value('output', str(Path.cwd()/'output'/'holography')))
+        main_output = controller.window.outputDirectoryEdit
+        self.main_output = main_output.text()
+        self.outputPath.setText(self.main_output)
+        main_output.textChanged.connect(self.sync_main_output)
         self.log.setMaximumBlockCount(500)
         self.last_guidance = (None, None)
         self.pixmaps = {}
@@ -447,6 +450,11 @@ class HolographyWindow(ExperimentWindow):
         if not low <= height <= high:
             raise ValueError(f'按目标比例计算的高度为 {height}，超出 {low}～{high}；请调整目标计算宽度后再匹配。')
         self.output_height.setValue(height)
+
+    def sync_main_output(self, path):
+        if self.outputPath.text() in ('',self.main_output):
+            self.outputPath.setText(path)
+        self.main_output = path
 
     def browse(self, name):
         field = getattr(self, name)

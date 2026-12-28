@@ -249,7 +249,7 @@ def scan_round(config, job, root, capture, emit, phase, track=None):
         raw, value = capture(image, row['capture'], exposure)
         verify_locked_exposure(actual, value)
         try:
-            if tracking or (track is not None and best_xy is not None and config.operation != 'alignment'):
+            if tracking or (track is not None and best_xy is not None):
                 if raw.shape != background.shape or raw.dtype != background.dtype:
                     raise ValueError('相机格式已变化')
                 xy = (best_xy if best_xy is not None else track.xy).copy()
@@ -287,11 +287,7 @@ def scan_round(config, job, root, capture, emit, phase, track=None):
     fine = min(coarse, config.focus_fine_step_mm)
     center = track.distance or start
     sample(center)
-    if config.operation == 'alignment':
-        for n in range(1, int(np.ceil(max(center-low,high-center)/coarse))+1):
-            sample(center-n*coarse)
-            sample(center+n*coarse)
-    elif not tracking:
+    if not tracking:
         # As soon as the array is visible, stay near it. On a flat, defocused
         # plateau continue outwards until there is a direction to follow.
         for n in count(1):

@@ -61,6 +61,22 @@ class Region:
     note: str = ''
     preliminary: bool = False
     profile: dict = None
+    limit_hint: str = ''
+
+    def show_alignment_limit(self, guidance, applied):
+        axes = '/'.join(axis for axis,limited in zip('XY',guidance['limited_axes']) if limited)
+        dx,dy = guidance['remaining_ccd_px']
+        self.limit_hint = axes+' 超限'
+        stage = '已应用限内补偿' if applied else '限内补偿待应用'
+        self.note += (f'\n{stage} · 面板 {axes} 受限。复拍中心相对 DMD ({dx:+.2f}, {dy:+.2f}) px。'
+                      f'\n后续粗调本片，使光斑在原始 CCD 上移动 ({-dx:+.2f}, {-dy:+.2f}) px。')
+
+    def describe_axes(self):
+        origin,x,y = np.asarray(self.axes)
+        u,v = x-origin,y-origin
+        angle = np.degrees(np.arctan2(u[1],u[0]))
+        mirror = '镜像' if u[0]*v[1]<u[1]*v[0] else '无镜像'
+        return f'+X 在原始 CCD 中的方向 {angle:+.1f}° · {mirror}'
 
     @property
     def estimated(self):
@@ -210,6 +226,7 @@ class CcdGeometryOverlay(QtCore.QObject):
                 region.probe_span_px = reference_span(*pattern_size)
                 region.matrix = matrix
                 region.axes = project(matrix,[[0,0],[.2*image_size[0],0],[0,.2*image_size[1]]]).tolist()
+                region.note = f'{label} · 中心 ({center[0]:.2f}, {center[1]:.2f}) px\n'+region.describe_axes()
             self.regions['dmd'] = region
             self.preliminary.pop('dmd', None)
             self.cache_key = None
@@ -290,9 +307,59 @@ class CcdGeometryOverlay(QtCore.QObject):
         self.cache_key = None
         self.refresh()
 
+    def remember_coordinates(self, report):
+        """Show the measured original poses after the task restores the displays."""
+        hardware = geometric_identity(report['hardware'])
+        for key,row in report['layers'].items():
+            if key not in ('slm1','slm2'):
+                continue
+            region = Region.measured(hardware,report['raw_shape'],row['quad_ccd_px'],row['center_ccd_px'],'补偿前 ROI',
+                                     row.get('centers_ccd_px'))
+            region.matrix = row['matrix']
+            region.target_size,region.probe_span = row['target_size_um'],row['probe_span_um']
+            w,h = region.target_size
+            region.axes = project(region.matrix,[[0,0],[.2*w,0],[0,.2*h]]).tolist()
+            region.scale = report.get('fov_scale',1.)
+            if region.scale>1:
+                corners = np.array([[-.5,-.5],[.5,-.5],[.5,.5],[-.5,.5]])*[w,h]*region.scale
+                try:
+                    outer = project(region.matrix,corners)
+                    if cv2.isContourConvex(np.float32(outer)):
+                        region.fov = outer.tolist()
+                except ValueError:
+                    pass
+            region.note = '补偿前实测 · 原始 CCD 中心 (%.2f, %.2f) px'%tuple(region.center)
+            if row.get('error_ccd_px') is not None:
+                region.note += ' · 相对 DMD (%+.2f, %+.2f) px'%tuple(row['error_ccd_px'])
+            region.note += '\n'+region.describe_axes()
+            self.regions[key] = region
+            self.preliminary.pop(key,None)
+            if self.config and self.config.mode == key:
+                self.config = None
+                self.pending = self.aligned = False
+        if report.get('reference_quad_ccd_px'):
+            self.remember_dmd(report['reference_quad_ccd_px'],report['reference_ccd_px'],report['raw_shape'],
+                              report['hardware'],centers=report['reference_centers_ccd_px'],
+                              pattern_size=report['reference_pattern_size_px'],image_size=report['reference_size_px'],
+                              matrix=report['reference_matrix'])
+        else:
+            self.cache_key = None
+            self.refresh()
+
+    def show_pending_limits(self, report):
+        for key,row in report['layers'].items():
+            region = self.regions.get(key)
+            if region and row.get('aligned') is False and any(row.get('limited_axes',[])):
+                region.show_alignment_limit(row,False)
+        self.cache_key = None
+        self.refresh()
+
     def alignment_applied(self, report, config):
         """Only compare compensated outlines once the proposed offsets are in use."""
         hardware = geometric_identity(report['hardware'])
+        for axis,delta in zip('XY',report.get('dmd_delta_panel_px',[])):
+            field = 'dmdOffset'+axis+'SpinBox'
+            hardware['settings'][field] = hardware['settings'].get(field,0)+delta
         for key,row in report['layers'].items():
             hardware['settings'].update(row.get('orientation',{}))
             for axis,value in zip('XY',row['proposed_panel_px']):
@@ -329,6 +396,7 @@ class CcdGeometryOverlay(QtCore.QObject):
                 region.probe_span_px = reference_span(*region.pattern_size)
                 w,h = region.image_size
                 region.axes = project(region.matrix,[[0,0],[.2*w,0],[0,.2*h]]).tolist()
+                region.note = f'基准 ROI · 中心 ({region.center[0]:.2f}, {region.center[1]:.2f}) px\n'+region.describe_axes()
         # A still-open dialog may hold an earlier profile at identical offsets.
         # A subsequent explicit profile preview will restore its own axes and thumbnail.
         if self.config and self.config.mode in measured_regions:
@@ -378,6 +446,8 @@ class CcdGeometryOverlay(QtCore.QObject):
             note += '\n外围视野不可显示：'+str(exc)
         region.axes = axes
         region.note = note
+        if profile.get('alignment_guidance'):
+            region.show_alignment_limit(profile['alignment_guidance'],True)
         return region,axes,note
 
     def selected_region(self):
@@ -519,6 +589,9 @@ class CcdGeometryOverlay(QtCore.QObject):
         for key, row in self.roi_list.rows.items():
             region = self.visible.get(key) or self.visible_preliminary.get(key)
             row.set_available(bool(region and region.target), bool(region and region.fov))
+            row.limit.setText(region.limit_hint if region else '')
+            row.limit.setVisible(bool(region and region.limit_hint))
+            row.limit.setToolTip(region.note if region and region.limit_hint else '')
             row.remove_action.setEnabled(key in self.regions or key in self.preliminary)
             if region is not None and region.preliminary:
                 row.set_tooltip('聚焦估算 ROI · 未验证 · 仅供预览，正式结果以几何标定为准')
@@ -529,6 +602,7 @@ class CcdGeometryOverlay(QtCore.QObject):
         w.ccdDetailCalibrationTargetButton.setEnabled(bool(selected and selected.target))
         w.ccdDetailCalibrationFovButton.setEnabled(bool(selected and selected.fov))
         polygons = []
+        centers = []
         for key,color,style in (('slm1','#ff6262',QtCore.Qt.SolidLine),
                                 ('slm2','#39d4ff',QtCore.Qt.DashLine),
                                 ('dmd','#ffe565',QtCore.Qt.DotLine),
@@ -540,6 +614,8 @@ class CcdGeometryOverlay(QtCore.QObject):
             auxiliary = QtCore.Qt.DashDotLine if key == 'slm2' else QtCore.Qt.DashLine
             if self.shows(key, 'target'):
                 polygons.append((r.target,color,style,r.label+('（外推估算）' if r.estimated else '')+suffix))
+                if key in HARDWARE_ROIS:
+                    centers.append((r.center,color,6.+3*HARDWARE_ROIS.index(key)))
                 if r.score is not None:
                     polygons.append((r.score,'#00dd99',auxiliary,r.score_label+suffix))
             if self.shows(key, 'fov') and r.fov is not None:
@@ -572,8 +648,8 @@ class CcdGeometryOverlay(QtCore.QObject):
         self.score = selected.score if selected is not None else None
         self.axes = axes
         view = self.detail.view
-        if polygons != view.calibration_polygons or axes != view.calibration_axes:
-            view.set_calibration_polygons(polygons,axes)
+        if polygons != view.calibration_polygons or axes != view.calibration_axes or centers != view.calibration_centers:
+            view.set_calibration_polygons(polygons,axes,centers)
         self.update_thumbnail()
 
     def focus(self, outer):

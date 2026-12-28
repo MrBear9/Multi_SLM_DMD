@@ -68,16 +68,21 @@ class HardwareBridge(QtCore.QObject):
             if request.action == 'display':
                 paths, values = request.payload
                 prepared = {}
+                cfg = self.task.config
+                aligning = getattr(cfg, 'operation', '') == 'alignment'
                 for key, path in paths.items():
                     device = window.devices[key]
                     transform = ImageTransform.from_settings(values, key)
                     with Image.open(path) as source:
+                        width, height = device.display.width, device.display.height
+                        if aligning and key == 'dmd' and source.getextrema() == (255, 255):
+                            # Uniform illumination has no target ROI, orientation or offset.
+                            canvas = Image.new('L', (width, height), 255)
+                            prepared[key] = canvas, pil_image_qimage(canvas)
+                            continue
                         with transform.apply_pil(source) as oriented:
-                            width, height = device.display.width, device.display.height
                             x = (width - oriented.width) // 2 + values.get(key + 'OffsetXSpinBox', 0)
                             y = (height - oriented.height) // 2 + values.get(key + 'OffsetYSpinBox', 0)
-                            cfg = self.task.config
-                            aligning = getattr(cfg, 'operation', '') == 'alignment'
                             allow_clip = key in ('slm1', 'slm2') and aligning
                             # Only the optimized surround may be cropped on a translated panel.
                             if (getattr(cfg,'array_mode',None) == 'split' and key in cfg.active_slms

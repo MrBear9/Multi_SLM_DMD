@@ -19,7 +19,15 @@ def conjugate_focus(config):
     return u*v/(u+v)
 
 
-def imaging_probe(config):
+def imaging_probe(config, display=None):
+    if display:
+        # Keep the same sampled pupil for all focal lengths in this sweep.
+        nearest = conjugate_focus(config)*(1-config.focus_range_percent/100)
+        side = int(2*(LIMIT-1e-6)*config.wavelength_nm*nearest/config.slm2_pitch_um**2)+1
+        if side<8:
+            raise ValueError('DMD 辅助透镜在扫描下限的可采样口径不足。')
+        from dataclasses import replace
+        return replace(config,slm2_width=min(side,display['width']),slm2_height=min(side,display['height']))
     return probe_aperture(config, .95*conjugate_focus(config), on_axis=True)
 
 
@@ -48,9 +56,13 @@ def reference_span(width,height):
 def reference_pattern(probe, shifted=False):
     w, h = probe.align_dmd_width, probe.align_dmd_height
     image = np.zeros((h,w), np.uint8)
-    for xy in points(probe,shifted) + [(w-1)/2,(h-1)/2]:
-        cv2.circle(image, tuple(np.rint(16*xy).astype(int)), max(16,round(min(w,h)*.00625*16)),
-                   255,-1,shift=4)
+    xy = points(probe,shifted)
+    # Admit more light, leaving a dark gap even between the closest corner markers.
+    distances = np.linalg.norm(xy[:,None]-xy,axis=2)
+    np.fill_diagonal(distances,np.inf)
+    radius = min(.007*min(w,h), .30*distances.min())
+    for center in xy + [(w-1)/2,(h-1)/2]:
+        cv2.circle(image, tuple(np.rint(16*center).astype(int)), max(1,round(radius*16)),255,-1,shift=4)
     return image
 
 
@@ -91,8 +103,8 @@ def tune(config, measure):
     extent = nominal*config.focus_range_percent/100
     lower_bound = max(nominal-extent, minimum_focus(config)+1e-6)
     upper_bound = nominal+extent
-    low, high = max(.95*nominal, lower_bound), min(nominal*1.05, upper_bound)
-    step = min(config.focus_coarse_step_mm, .5, (high-low)/4)
+    low, high = lower_bound,upper_bound
+    step = min(config.focus_coarse_step_mm, .5, (min(nominal*1.05,high)-max(nominal*.95,low))/4)
     if step <= 0:
         raise ValueError("SLM2 没有可扫描的焦距范围。")
     scores = {}
@@ -105,19 +117,21 @@ def tune(config, measure):
     sample(nominal)
     for i in range(1, math.ceil(max(nominal-low, high-nominal)/step)+1):
         sample(nominal-i*step)
-        sample(nominal+i*step)
-    best = max(scores, key=scores.get)
-    # Walk past the initial bracket only while the measured peak improves.
-    while scores[best] > 0:
-        if best == high and high < upper_bound:
-            high = min(upper_bound,high+step)
-            sample(high)
-        elif best == low and low > lower_bound:
-            low = max(lower_bound,low-step)
-            sample(low)
-        else:
+        if scores[nominal]==0 and max(scores.values())>0:
             break
+        sample(nominal+i*step)
+        if max(scores.values())>0 and min(scores.values()) < .995*max(scores.values()):
+            break
+    best = max(scores, key=scores.get)
+    # From the first observable slope, walk locally; stop crossing the
+    # theoretical focus to test an increasingly distant, defocused lens.
+    while scores[best] > 0:
+        previous = best
+        sample(best-step)
+        sample(best+step)
         best = max(scores,key=scores.get)
+        if best == previous:
+            break
     fine = config.focus_fine_step_mm
     while step > fine and scores[best]:
         step = fine if step <= 2.5*fine else step/2
@@ -160,8 +174,8 @@ def scan_reference(probe, background, acquire, samples):
             row['concentration'] = concentration(raw, background, xy.copy(), track_white=probe.camera_white)
             match = result
             return row['concentration']*len(ids)/probe.array_count
-        except (ValueError, cv2.error):
-            pass
+        except (ValueError, cv2.error) as exc:
+            row['error'] = str(exc)
         return 0.
 
     best, warning = tune(probe, measure)

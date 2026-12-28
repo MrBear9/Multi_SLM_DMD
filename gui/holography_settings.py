@@ -586,8 +586,12 @@ class HolographySettings(QtCore.QObject):
         path,_ = QtWidgets.QFileDialog.getOpenFileName(self.ui,'载入几何标定','','JSON (*.json)')
         if path:
             profile = json.loads(Path(path).read_text(encoding='utf-8'))
+            if profile.get('kind') == 'dmd_slm_coordinates':
+                self.ui.controller.window.ccd_detail.geometry_overlay.remember_coordinates(profile)
+                self.ui.log.appendPlainText('已载入补偿前实测坐标，第三页按当前硬件设置显示。')
+                return
             if profile.get('kind') == 'dmd_slm_alignment':
-                if profile.get('status') != 'applied':
+                if profile.get('status') not in ('applied','partial_applied'):
                     raise ValueError('请载入已确认补偿的对准结果。')
                 config = self.ui.values().resolve_target_size()
                 mode = config.mode
