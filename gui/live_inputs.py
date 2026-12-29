@@ -13,7 +13,7 @@ from PIL import Image, ImageDraw
 from PyQt5 import QtCore, QtWidgets
 
 from ..utils.panel_fill import PanelFill
-from .configuration import input_path, read_values
+from .configuration import centered_panel, input_path, read_values
 from .array_preview import ArrayPreview, preview_white
 from .image_sequence import FrameError, indexed_paths, verify_frame
 
@@ -295,6 +295,7 @@ class LiveInputs:
         manual = None
         focus = None
         imaging = None
+        centered = {}
         if key in ('dmd', 'slm2'):
             menu.addSeparator()
             imaging = menu.addAction('DMD 辅助成像（SLM2 自动微调）')
@@ -312,10 +313,20 @@ class LiveInputs:
             actions[menu.addAction(CALIBRATION_CHECKERBOARD)]=CALIBRATION_CHECKERBOARD
             configure=menu.addAction('全息参数设置…')
             menu.addSeparator()
+        mechanical = menu.addMenu('超限机械粗调 · 居中测量')
+        if key == 'dmd':
+            centered[mechanical.addAction('居中 DMD 辅助成像')] = partial(w.holography.start_imaging,centered=True)
+        else:
+            for label,(count,mode) in ARRAYS.items():
+                if count in (25,49) and mode=='direct':
+                    centered[mechanical.addAction(label)] = partial(self.show_test,key,label,centered=True)
+            centered[mechanical.addAction('居中自动追焦')] = partial(w.holography.start,focus_key=key,centered=True)
         restore = menu.addAction('恢复当前输入图像')
         restore.setEnabled(bool(w.paths[key]))
         action = menu.exec_(getattr(w, key + 'TestPatternButton').mapToGlobal(QtCore.QPoint(0, 0)))
-        if imaging is not None and action == imaging:
+        if action in centered:
+            w.guard(centered[action])
+        elif imaging is not None and action == imaging:
             w.guard(w.holography.start_imaging)
         elif focus is not None and action == focus:
             w.guard(partial(w.holography.start, focus_key=key))
@@ -345,7 +356,7 @@ class LiveInputs:
         self.show_test(key,MANUAL_FRESNEL,manual_period=value)
         self.manual_periods[key]=value
 
-    def show_test(self, key, name, initialize=False, restoring=False, manual_period=None):
+    def show_test(self, key, name, initialize=False, restoring=False, manual_period=None,centered=False):
         if not restoring:
             self.check_idle()
         w = self.window
@@ -405,7 +416,9 @@ class LiveInputs:
         image.save(path)
         image.close()
         self.pause_inputs(self.group(key))
-        values = self.test_values(key, read_values(w), name)
+        if centered:
+            description = '机械粗调 · '+description
+        values = self.test_values(key, read_values(w), description)
         prepared = w.prepare_frame(key, 0, values, path=path)
         w.devices[key].show(path, values, calibration=True)
         w.publish_frame(key, prepared)
@@ -464,10 +477,10 @@ class LiveInputs:
     @staticmethod
     def test_values(key, values, name):
         values = dict(values)
-        if name == '全黑':
-            values.update({key + 'RotationSpinBox': 0.0, key + 'HorizontalFlipCheckBox': False,
-                       key + 'VerticalFlipCheckBox': False, key + 'OffsetXSpinBox': 0,
-                       key + 'OffsetYSpinBox': 0, key + 'BackgroundSpinBox': 0, key + 'FadeSpinBox': 0})
+        if name in ('全黑','全白','棋盘格'):
+            values = centered_panel(values,key,native=True)
+        elif name.startswith('机械粗调 · '):
+            values = centered_panel(values,key)
         if key == 'dmd':
             # Keep test pixels unconverted, but honour the binary surround.
             fill = PanelFill.from_settings(values, key)

@@ -33,6 +33,16 @@ def editors(window):
             and not w.objectName().endswith('FrameSpinBox')}
 
 
+def centered_panel(values,key,*,native=False):
+    settings = dict(values)
+    for axis in 'XY':
+        settings[key+'Offset'+axis+'SpinBox'] = 0
+    if native:
+        for suffix in ('RotationSpinBox','HorizontalFlipCheckBox','VerticalFlipCheckBox','BackgroundSpinBox','FadeSpinBox'):
+            settings[key+suffix] = 0
+    return settings
+
+
 def read_values(window):
     result = {}
     for name, w in editors(window).items():
@@ -189,7 +199,10 @@ def pil_image_qimage(image: Image.Image) -> QtGui.QImage:
 
 def camera_qimage(image: np.ndarray, *, metadata=None) -> QtGui.QImage:
     # Preview-only conversion. Capture files retain the original frame values.
-    if image.dtype != np.uint8:
+    if (metadata or {}).get('preview_range'):
+        low,high = metadata['preview_range']
+        image = np.uint8(np.clip((image.astype(np.float32)-low)*(255/(high-low)),0,255))
+    elif image.dtype != np.uint8:
         from ..holography.acquisition import white_level
         from ..holography.diagnostics import display_gray
         image = display_gray(image, white_level(255, metadata or {}, image))

@@ -86,4 +86,35 @@ def common_origin(center, dmd_axes, bounds, layers, tolerance):
                 best,cost = valid[i].tolist(),norms[i]
         if best is not None:
             return best
-    return [0,0]
+    # No common origin within tolerance. Distance to each continuous panel
+    # rectangle is a lower bound for its closest integer-pixel correction.
+    best = np.clip([0,0],low,high)
+    def worst_error(target):
+        return max(np.linalg.norm(origin-target+jac@closest_move(origin-target,jac,box))
+                   for origin,jac,box in models)
+    cost = (worst_error(center+dmd_axes@best),best@best)
+    for y in ys:
+        moves = np.column_stack((x,np.full_like(x,y)))
+        targets = center+moves@dmd_axes.T
+        lower = np.zeros(len(x))
+        for origin,jac,box in models:
+            delta = targets-origin
+            panel = delta@np.linalg.inv(jac).T
+            outside = np.any((panel<box[0])|(panel>box[1]),axis=1)
+            if not outside.any():
+                continue
+            edges = []
+            for axis in (0,1):
+                col = jac[:,1-axis]
+                for bound in box[:,axis]:
+                    rest = delta[outside]-bound*jac[:,axis]
+                    along = np.clip(rest@col/(col@col),*box[:,1-axis])
+                    edges.append(np.linalg.norm(rest-along[:,None]*col,axis=1))
+            lower[outside] = np.maximum(lower[outside],np.min(edges,axis=0))
+        for i in np.argsort(lower):
+            if lower[i]>cost[0]+1e-9:
+                break
+            rank = (worst_error(targets[i]),moves[i]@moves[i])
+            if rank<cost:
+                best,cost = moves[i],rank
+    return best.tolist()

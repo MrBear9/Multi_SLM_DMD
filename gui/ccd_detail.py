@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 
 import numpy as np
+import cv2
 from PyQt5 import QtCore, QtWidgets
 
 from ..utils.image_transforms import ImageTransform
@@ -12,6 +13,21 @@ from ..utils.camera_settings import camera_roi
 from .configuration import camera_qimage, input_path
 from .configuration_sections import ConfigurationSection
 from .ccd_detail_view import CcdDetailView, FrameNavigator
+from ..holography.acquisition import white_level
+from ..holography.diagnostics import gray_channel
+
+
+def same_dmd_capture(frame, reference):
+    return (not frame.get('auto') and not reference.get('auto')
+            and frame.get('exposure') is not None and frame.get('gain') is not None
+            and all(frame.get(key)==reference.get(key) for key in
+                    ('exposure','gain','effective_bits','camera_geometry','camera')))
+
+
+def dmd_preview_pixels(raw, dark, metadata):
+    # Both inputs are unsigned sensor samples. Saturating subtraction clamps negative noise to zero.
+    signal = cv2.subtract(gray_channel(raw),gray_channel(dark))
+    return cv2.convertScaleAbs(signal,alpha=4*255/white_level(255,metadata,raw))
 
 
 def acquisition_fps_text(metadata):
@@ -82,6 +98,11 @@ class FocusReadout(QtWidgets.QFrame):
         self.retry.clicked.connect(lambda: window.guard(lambda: window.holography.start(focus_key=self.key)))
         self.exit = QtWidgets.QPushButton()
         self.exit.clicked.connect(self.stop_or_hide)
+        self.raw_button = QtWidgets.QPushButton('显示原图')
+        self.raw_button.setToolTip('切换第三页预览。保存和像素读数使用原始 CCD 数据。')
+        self.raw_button.setCheckable(True)
+        self.raw_button.hide()
+        layout.addWidget(self.raw_button, 0, 1)
         layout.addWidget(self.retry, 0, 1)
         layout.addWidget(self.exit, 1, 1)
         window.ccdDetailPageLayout.insertWidget(1, self)
@@ -103,9 +124,10 @@ class FocusReadout(QtWidgets.QFrame):
         self.show()
 
     def begin_imaging(self, config, nominal):
+        self.raw_button.show()
         self.open_test('退出辅助成像')
         self.target.setText(f'DMD 辅助成像 · SLM2 {config.slm2_width}×{config.slm2_height} px · 理论焦距 {nominal:.3f} mm    '
-                            f'片间距 {config.inter_slm_mm:g} mm · 像距 {config.slm2_distance_mm:g} mm')
+                            f'±{config.dmd_focus_range_percent:g}% · 粗扫 {config.dmd_focus_coarse_step_mm:g} / 精扫 {config.dmd_focus_fine_step_mm:g} mm')
         self.display(f'正在准备 DMD {config.array_count} 点非对称点阵和 SLM2 透镜…')
 
     def begin(self, config):
@@ -181,6 +203,9 @@ class CcdDetailController(QtCore.QObject):
         super().__init__(window)
         self.window = w = window
         self.focus = FocusReadout(w)
+        self.dmd_pair = self.displayed_dark = self.dmd_pixels = None
+        self.dmd_locked = False
+        self.focus.raw_button.toggled.connect(self.toggle_dmd_raw)
         self.latest = self.displayed = None
         self.frozen_measurements = None
         self.overview_viewport = None
@@ -332,6 +357,7 @@ class CcdDetailController(QtCore.QObject):
         self.capture_roi = camera_roi(settings)
 
     def clear(self):
+        self.end_dmd_preview()
         self.focus.hide()
         self.latest = self.displayed = None
         self.frozen_measurements = None
@@ -359,19 +385,69 @@ class CcdDetailController(QtCore.QObject):
         if not self.frozen and self.window.mainTabWidget.currentWidget() is self.window.ccdDetailPage:
             self.present_latest()
 
-    def present_latest(self):
-        if self.latest is None:
+    def dmd_preview_pair(self, packet, dark, dark_metadata):
+        if self.sender() is not self.window.holography.capture_task or self.focus.raw_button.isHidden():
             return
-        raw, metadata, preview = self.latest
+        raw,meta = packet
+        if raw.shape != dark.shape or raw.dtype != dark.dtype or not same_dmd_capture(meta,dark_metadata):
+            return
+        meta = dict(meta,image_transform=meta.get('preview_image_transform',meta.get('image_transform',{})))
+        self.dmd_pair = ((raw,meta,None),dark)
+        if not self.frozen and not self.focus.raw_button.isChecked() and self.window.ccdDetailPage.isVisible():
+            self.present_latest()
+
+    def toggle_dmd_raw(self, checked):
+        self.focus.raw_button.setText('显示扣底点阵' if checked else '显示原图')
+        self.present_latest(redraw=True)
+
+    def end_dmd_preview(self):
+        button = self.focus.raw_button
+        if button.isHidden():
+            return
+        button.hide()
+        self.dmd_pair = self.dmd_pixels = self.displayed_dark = None
+        self.dmd_locked = False
+        with QtCore.QSignalBlocker(button):
+            button.setChecked(False)
+        button.setText('显示原图')
+        self.present_latest(redraw=True)
+
+    def present_latest(self, *, redraw=False):
+        packet = self.displayed if redraw and self.frozen else self.latest
+        dark = self.displayed_dark if self.frozen else None
+        imaging = not self.focus.raw_button.isHidden()
+        corrected = imaging and not self.focus.raw_button.isChecked()
+        if imaging and self.dmd_pair and not self.frozen:
+            paired,background = self.dmd_pair
+            # Only frames read after the verified pattern was settled can share its dark frame.
+            if (self.dmd_locked and packet and packet[0].shape==background.shape
+                    and packet[0].dtype==background.dtype and same_dmd_capture(packet[1],paired[1])
+                    and packet[1].get('read_started_at_monotonic',-1) >= paired[1].get('read_started_at_monotonic',math.inf)):
+                dark = background
+            elif corrected:
+                packet,dark = paired,background
+        if corrected and dark is None:
+            self.window.ccdDetailStateLabel.setText('● 等待匹配黑底 · 保留上一画面')
+            return
+        if packet is None or (corrected and not redraw and self.displayed is packet and self.displayed_dark is dark):
+            return
+        raw, metadata, preview = packet
         changed = self.displayed is not None and raw.shape[:2] != self.displayed[0].shape[:2]
-        self.displayed = self.latest
+        self.displayed = packet
+        self.displayed_dark = dark
         if changed:
             self.view.cancel_edit()
             self.view.set_roi(None)
             self.window.statusBar().showMessage('CCD 帧尺寸已变化，已清除旧 ROI；请重新标注。', 8000)
         transform = ImageTransform(**metadata.get('image_transform', {}))
         orientation_changed = transform != self.view.orientation
-        image = preview if preview is not None and transform.is_identity else camera_qimage(raw, metadata=metadata)
+        self.dmd_pixels = dmd_preview_pixels(raw,dark,metadata) if corrected else None
+        if corrected:
+            image = camera_qimage(self.dmd_pixels)
+        elif imaging:
+            image = camera_qimage(raw,metadata=dict(metadata,preview_range=None))
+        else:
+            image = preview if preview is not None and transform.is_identity else camera_qimage(raw, metadata=metadata)
         self.view.dots = self.window.inputs.preview.dots
         self.view.set_image(image, transform)
         self.geometry_overlay.frame_changed()
@@ -426,6 +502,9 @@ class CcdDetailController(QtCore.QObject):
         w = self.window
         w.ccdDetailStateLabel.setText('● 已冻结 · 后台采集继续' if self.frozen else
                                     ('● 演示图像源' if w.demo else '● 实时预览'))
+        if not self.focus.raw_button.isHidden():
+            mode = 'CCD 原图' if self.focus.raw_button.isChecked() else '扣黑底点阵' if self.dmd_pixels is not None else '等待匹配黑底'
+            w.ccdDetailStateLabel.setText(('● 已冻结 · ' if self.frozen else '● ') + mode)
         metadata = self.displayed[1]
         text = (f'冻结帧 {metadata.get("frame_id", "—")}' if self.frozen else
                 f'{acquisition_fps_text(metadata)}   /   {w.ccdActiveAreaLabel.text()}' + w.inputs.preview.status)
@@ -540,7 +619,8 @@ class CcdDetailController(QtCore.QObject):
         w.ccdDetailCursorLabel.setText(f'原始像素坐标  X {x}   Y {y}')
         if np.ndim(value):
             value = 'BGR ' + ', '.join(str(v) for v in value[:3])
-        w.ccdDetailPixelValueLabel.setText(f'像素值 {value}')
+        label = '原始像素值' if self.dmd_pixels is not None else '像素值'
+        w.ccdDetailPixelValueLabel.setText(f'{label} {value}')
 
     def update_actions(self):
         w = self.window

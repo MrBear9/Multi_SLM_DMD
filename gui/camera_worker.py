@@ -147,7 +147,21 @@ def save_capture(request, image, metadata, raw=None):
             handle.write(json.dumps(entry, ensure_ascii=False) + '\n')
 
 
-def preview_exposure(raw, metadata, parameters):
+def meter_sample(raw, region=None):
+    step = max(1,min(raw.shape[:2])//512)
+    sample = raw[::step,::step]
+    if sample.ndim==3:
+        sample = sample[...,:3].max(axis=2)
+    if region and list(raw.shape[:2])==region[0]:
+        quad = np.rint(np.asarray(region[1])/step).astype(np.int32)
+        mask = np.zeros(sample.shape,np.uint8)
+        cv2.fillConvexPoly(mask,quad,1)
+        if mask.any():
+            return sample[mask>0]
+    return sample.ravel()
+
+
+def preview_exposure(raw, metadata, parameters, region=None):
     """Return a new manual setting only when a fresh preview needs correction."""
     exposure, gain = parameters['exposure'], parameters['gain']
     if (abs(metadata['exposure'] - exposure) > max(1., exposure * .01)
@@ -156,15 +170,15 @@ def preview_exposure(raw, metadata, parameters):
     lower, upper = parameters['exposure_range']
     minimum_gain = parameters.get('gain_range', (gain, gain))[0]
     white = white_level(255, metadata, raw)
-    # Retain small bright spots even on a 26 MP sensor. Ignore isolated hot pixels.
-    step = min(4, max(1, min(raw.shape[:2]) // 512))
-    sample = raw[::step, ::step, ...]
-    if sample.ndim == 3:
-        sample = sample[..., :3]  # Ignore the alpha channel in BGRA output.
-    sample = sample.flatten()
-    k = min(4, sample.size)
-    sample.partition(-k)
-    peak = float(sample[-k]) / white
+    sample = meter_sample(raw,region)
+    peak = float(np.percentile(sample,99))/white
+    clipped = np.count_nonzero(sample>=.99*white)
+    # Very sparse arrays need a spot meter; broad images use the upper percentile.
+    if peak < .05:
+        k = min(4,sample.size)
+        peak = float(np.partition(sample,-k)[-k])/white
+    if clipped>=max(4,.001*sample.size):
+        peak = 1.
     if .52 <= peak <= .82:
         return
     if peak >= .99:
@@ -200,6 +214,7 @@ class CameraWorker(QtCore.QThread):
         self.lock = threading.Lock()
         self.latest = None
         self.latest_raw = None
+        self.meter_region = None
         self.transform = ImageTransform.from_settings(settings, 'ccd')
 
     def submit(self, action, *args):
@@ -414,7 +429,7 @@ class CameraWorker(QtCore.QThread):
                 current_image = image
                 last_frame_at = time.monotonic()
                 metadata = {**raw_metadata,
-                            'received_at_monotonic': last_frame_at,
+                            'received_at_monotonic': last_frame_at,'read_started_at_monotonic':read_started,
                             'raw_shape': list(current_raw.shape),
                             'image_transform': self.transform.as_dict()}
                 fps_count += 1
@@ -428,7 +443,7 @@ class CameraWorker(QtCore.QThread):
                     if last_frame_at >= next_meter and not calibration_batches:
                         next_meter = last_frame_at + .15
                         try:
-                            change = preview_exposure(current_raw, metadata, parameters)
+                            change = preview_exposure(current_raw, metadata, parameters,self.meter_region)
                             if change:
                                 parameters = backend.apply(*change, False)
                         except Exception as exc:
@@ -464,6 +479,10 @@ class CameraWorker(QtCore.QThread):
                         try:
                             if last_frame_at > request.deadline:
                                 raise TimeoutError(f'采集窗口已过期：{request.path.name}')
+                            locked = request.metadata.get('locked_exposure_us')
+                            if locked is not None and (metadata.get('auto') or
+                                    abs(metadata['exposure']-locked)>max(1.,locked*.01)):
+                                raise ValueError('批采曝光已变化，本张未保存。')
                             save_capture(request, image, metadata, current_raw)
                             self.captured.emit(str(request.path))
                             self.finish_capture(request, True)

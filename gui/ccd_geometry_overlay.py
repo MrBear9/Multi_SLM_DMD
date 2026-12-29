@@ -4,9 +4,9 @@ import json
 
 import cv2
 import numpy as np
-from PyQt5 import QtCore, QtGui
+from PyQt5 import QtCore, QtGui, QtWidgets
 
-from .configuration import camera_qimage
+from .configuration import camera_qimage, read_values
 from .ccd_roi_panel import HARDWARE_ROIS, HardwareRoiList
 from ..holography.geometry import geometry_hardware, project, roi_info, spatial_geometry, validate_profile
 from ..holography.target_registration import training_quad
@@ -62,6 +62,7 @@ class Region:
     preliminary: bool = False
     profile: dict = None
     limit_hint: str = ''
+    centered: bool = False
 
     def show_alignment_limit(self, guidance, applied):
         axes = '/'.join(axis for axis,limited in zip('XY',guidance['limited_axes']) if limited)
@@ -96,6 +97,8 @@ class Region:
 
     def record(self):
         data = dict(label=self.label, quad_ccd_px=self.target, center_ccd_px=self.center)
+        if self.centered:
+            data['measurement_offset_px'] = [0,0]
         if self.score is not None:
             data.update(score_quad_ccd_px=self.score, score_label=self.score_label)
         if self.fov is not None:
@@ -117,7 +120,7 @@ class Region:
         return data
 
 
-def matching_regions(regions, hardware, shape, metadata):
+def matching_regions(regions, hardware, shape, metadata, *, historical=False):
     """Use the same raw-frame and device checks for overlays and exported references."""
     camera = hardware.get('camera', {})
     identity = metadata.get('camera') or {}
@@ -129,9 +132,14 @@ def matching_regions(regions, hardware, shape, metadata):
         return {}, '当前帧与相机采集几何不一致。'
     matched = {}
     for owner, region in regions.items():
-        keys = (owner, 'slm2') if region.uses_slm2_lens else (owner,)
-        if region.shape == shape and all(comparison_identity(region.hardware,k) == comparison_identity(hardware,k)
-                                         for k in keys):
+        if region.uses_slm2_lens and region.hardware.get('displays',{}).get('slm2') != hardware.get('displays',{}).get('slm2'):
+            continue
+        old = comparison_identity(region.hardware,owner)
+        current = comparison_identity(hardware,owner)
+        if historical:
+            old = comparison_identity(region.hardware,'ccd'),region.hardware.get('displays',{}).get(owner)
+            current = comparison_identity(hardware,'ccd'),hardware.get('displays',{}).get(owner)
+        if region.shape == shape and old == current:
             matched[owner] = region
     return matched, None
 
@@ -153,10 +161,35 @@ class CcdGeometryOverlay(QtCore.QObject):
         # applied, and replaced once the hardware has a validated calibration.
         self.preliminary = {}
         self.visible_preliminary = {}
+        self.history = {}
+        self.predictions = {}
+        self.coarse_tolerance = None
+        self.remeasured_guidance = {}
+        self.visible_comparisons = []
+        self.unconfirmed = set()
         self.pending = self.aligned = False
         self.selected = None
         self.roi_list = HardwareRoiList(w.ccdDetailRoiGroupBox)
         w.ccdDetailRoiLayout.insertWidget(0, self.roi_list)
+        self.coarse_button = QtWidgets.QPushButton('按已有 ROI 粗对准')
+        self.coarse_button.setToolTip('需要与当前画面匹配的 DMD、SLM1 和 SLM2 方向与中心')
+        self.coarse_button.clicked.connect(lambda: detail.run_action(self.coarse_alignment))
+        w.ccdDetailRoiLayout.insertWidget(1,self.coarse_button)
+        self.coarse_summary = QtWidgets.QLabel()
+        self.coarse_summary.setWordWrap(True)
+        self.coarse_summary.hide()
+        w.ccdDetailRoiLayout.insertWidget(2,self.coarse_summary)
+        self.compare_controls = QtWidgets.QWidget()
+        bar = QtWidgets.QHBoxLayout(self.compare_controls)
+        bar.setContentsMargins(0,0,0,0)
+        self.compare_checks = []
+        for label in ('上次实测框','补偿预测框'):
+            check = QtWidgets.QCheckBox(label)
+            check.setChecked(True)
+            bar.addWidget(check)
+            self.compare_checks.append(check)
+            check.toggled.connect(self.render)
+        w.ccdDetailRoiLayout.insertWidget(3,self.compare_controls)
         self.roi_list.selectionChanged.connect(self.selection_changed)
         for row in self.roi_list.rows.values():
             row.removeRequested.connect(self.remove_region)
@@ -173,6 +206,9 @@ class CcdGeometryOverlay(QtCore.QObject):
         self.render()
 
     def remove_region(self, key):
+        self.history.pop(key,None)
+        self.predictions.pop(key,None)
+        self.unconfirmed.discard(key)
         removed = self.regions.pop(key,None)
         if removed and removed.profile:
             self.deleted_profiles[key] = removed.profile
@@ -216,10 +252,12 @@ class CcdGeometryOverlay(QtCore.QObject):
             self.refresh()
 
     def remember_dmd(self, quad, center, shape, hardware, label='基准 ROI', centers=None, assisted=False,
-                     pattern_size=None, image_size=None, matrix=None):
+                     pattern_size=None, image_size=None, matrix=None,centered=False):
         if quad is not None:
             region = Region.measured(geometric_identity(hardware),shape,quad,center,label,centers)
             region.uses_slm2_lens = assisted
+            region.centered = centered
+            self.unconfirmed.discard('dmd')
             region.pattern_size,region.image_size = pattern_size,image_size
             if matrix is not None:
                 from ..holography.dmd_imaging import reference_span
@@ -227,12 +265,19 @@ class CcdGeometryOverlay(QtCore.QObject):
                 region.matrix = matrix
                 region.axes = project(matrix,[[0,0],[.2*image_size[0],0],[0,.2*image_size[1]]]).tolist()
                 region.note = f'{label} · 中心 ({center[0]:.2f}, {center[1]:.2f}) px\n'+region.describe_axes()
+            if centered:
+                region.note += '\n机械粗调：面板中心复测（偏移 0, 0）'
             self.regions['dmd'] = region
             self.preliminary.pop('dmd', None)
             self.cache_key = None
             self.refresh()
 
-    def remember_focus(self, report, hardware):
+    def mark_unconfirmed(self,key):
+        self.unconfirmed.add(key)
+        self.cache_key = None
+        self.refresh()
+
+    def remember_focus(self, report, hardware, *, centered=False):
         """Keep the focus-lock estimate for one SLM until a real calibration replaces it."""
         estimate = report.get('roi_estimate')
         if not estimate:
@@ -242,7 +287,8 @@ class CcdGeometryOverlay(QtCore.QObject):
             return
         identity = geometric_identity(hardware)
         shape = estimate.get('raw_shape')
-        if not shape or key in self.regions:
+        previous = self.regions.get(key)
+        if not shape:
             return
         try:
             region = Region.measured(identity,shape,estimate['quad_ccd_px'],
@@ -250,6 +296,7 @@ class CcdGeometryOverlay(QtCore.QObject):
         except (ValueError,KeyError,TypeError):
             return
         region.preliminary = True
+        region.centered = centered
         region.target_size = estimate.get('target_size_um')
         region.probe_span = estimate.get('probe_span_um')
         region.scale = estimate.get('fov_scale', 1.)
@@ -263,6 +310,17 @@ class CcdGeometryOverlay(QtCore.QObject):
                        f'{direction}{quality}，仅供预览')
         if region.estimated:
             region.note += '\n探针跨度小于目标，轮廓为外推估算'
+        if centered:
+            region.note += '\n机械粗调：面板中心复测（偏移 0, 0）'
+        self.unconfirmed.discard(key)
+        if previous:
+            self.history[key] = previous
+            self.regions.pop(key,None)
+            if previous.profile:
+                self.deleted_profiles[key] = previous.profile
+            if self.config and self.config.mode == key:
+                self.config = None
+                self.pending = self.aligned = False
         self.preliminary[key] = region
         self.cache_key = None
         self.refresh()
@@ -333,6 +391,7 @@ class CcdGeometryOverlay(QtCore.QObject):
                 region.note += ' · 相对 DMD (%+.2f, %+.2f) px'%tuple(row['error_ccd_px'])
             region.note += '\n'+region.describe_axes()
             self.regions[key] = region
+            self.unconfirmed.discard(key)
             self.preliminary.pop(key,None)
             if self.config and self.config.mode == key:
                 self.config = None
@@ -341,7 +400,7 @@ class CcdGeometryOverlay(QtCore.QObject):
             self.remember_dmd(report['reference_quad_ccd_px'],report['reference_ccd_px'],report['raw_shape'],
                               report['hardware'],centers=report['reference_centers_ccd_px'],
                               pattern_size=report['reference_pattern_size_px'],image_size=report['reference_size_px'],
-                              matrix=report['reference_matrix'])
+                              matrix=report['reference_matrix'],assisted=True)
         else:
             self.cache_key = None
             self.refresh()
@@ -403,6 +462,7 @@ class CcdGeometryOverlay(QtCore.QObject):
             self.config = None
             self.pending = self.aligned = False
         self.regions.update(measured_regions)
+        self.unconfirmed.difference_update(measured_regions)
         for key in measured_regions:
             self.deleted_profiles.pop(key,None)
             self.preliminary.pop(key, None)
@@ -450,16 +510,35 @@ class CcdGeometryOverlay(QtCore.QObject):
             region.show_alignment_limit(profile['alignment_guidance'],True)
         return region,axes,note
 
+    def exposure_region(self):
+        packet = self.detail.latest
+        if packet is None or not (self.regions or self.preliminary or self.predictions):
+            return None
+        raw,metadata,_ = packet
+        hardware = geometric_identity(self.window.holography.hardware_signature(include_illumination=False))
+        shape = list(raw.shape[:2])
+        for key in ('dmd',self.selected,'slm1','slm2'):
+            if key in self.unconfirmed:
+                continue
+            for store in (self.regions,self.preliminary,self.predictions):
+                region = store.get(key)
+                if region and not region.centered and matching_regions({key:region},hardware,shape,metadata)[0]:
+                    return shape,region.target
+        return None
+
+    def display_region(self,key):
+        return (self.visible.get(key) or self.visible_preliminary.get(key) or
+                next((items[key] for items in reversed(self.visible_comparisons) if key in items),None))
+
     def selected_region(self):
-        region = self.visible.get(self.selected)
-        return region if region is not None else self.visible_preliminary.get(self.selected)
+        return self.display_region(self.selected)
 
     def shows(self, key, option):
         row = self.roi_list.rows.get(key)
         return True if row is None else getattr(row, option).isChecked()
 
     def selection_changed(self, key):
-        if key not in self.visible and key not in self.visible_preliminary:
+        if self.display_region(key) is None:
             return
         self.selected = key
         self.update_status_text()
@@ -473,6 +552,9 @@ class CcdGeometryOverlay(QtCore.QObject):
         if selected is not None and (active is None or self.selected != c.mode):
             detail = selected.note or (
                 f'{selected.label} · 中心 ({selected.center[0]:.1f}, {selected.center[1]:.1f}) px')
+            if self.selected not in self.visible and self.selected not in self.visible_preliminary:
+                source = '补偿预测框' if self.visible_comparisons[-1].get(self.selected) is selected else '上次测量框'
+                detail = f'{source} · 中心 ({selected.center[0]:.2f}, {selected.center[1]:.2f}) px'
             lines.append(f'{self.selected.upper()} · {detail}')
         if active is not None:
             state = '对准后' if self.aligned else '预览 · 待应用' if self.pending else '已应用'
@@ -485,19 +567,23 @@ class CcdGeometryOverlay(QtCore.QObject):
             lines.append('聚焦估算 · 未验证 · '+' / '.join(k.upper() for k in self.visible_preliminary))
         else:
             lines.append('标定框已隐藏，请核验并重新应用')
-        if len(self.visible)>1:
-            ref = next((k for k in ('dmd','slm1','slm2') if k in self.visible), next(iter(self.visible)))
+        regions = {**self.visible_preliminary, **self.visible}
+        if len(regions)>1:
+            ref = next((k for k in ('dmd','slm1','slm2') if k in regions), next(iter(regions)))
             lines.append(f'相对 {ref.upper()} 中心 ΔX / ΔY（原始 px）')
-            for key,item in self.visible.items():
+            for key,item in regions.items():
                 if key != ref:
-                    dx,dy = np.subtract(item.center,self.visible[ref].center)
-                    lines.append(f'{key.upper()}  {dx:+.2f} / {dy:+.2f}')
+                    dx,dy = np.subtract(item.center,regions[ref].center)
+                    lines.append(f'{key.upper()}  {dx:+.2f} / {dy:+.2f}'+('（估算）' if item.preliminary else ''))
+        lines.extend(self.remeasured_guidance.values())
         self.status('\n'.join(lines), reason)
 
     def refresh(self):
         d, w = self.detail, self.window
         c = self.config
-        if c is None and not self.regions and not self.preliminary:
+        if c is None and not self.regions and not self.preliminary and not self.history and not self.predictions:
+            self.remeasured_guidance.clear()
+            self.visible_comparisons = []
             self.visible = {}
             self.visible_preliminary = {}
             self.selected = None
@@ -516,6 +602,7 @@ class CcdGeometryOverlay(QtCore.QObject):
             self.update_thumbnail()
             return
         self.cache_key = key
+        self.remeasured_guidance.clear()
         self.visible = {}
         reason = None
         if c is not None:
@@ -526,6 +613,8 @@ class CcdGeometryOverlay(QtCore.QObject):
             except (ValueError,KeyError,TypeError) as exc:
                 reason = str(exc)
         if shape is None:
+            self.visible_comparisons = []
+            self.coarse_summary.hide()
             self.frame_key = None
             self.visible = {}
             self.visible_preliminary = {}
@@ -536,15 +625,30 @@ class CcdGeometryOverlay(QtCore.QObject):
             self.render()
             return
         self.visible, mismatch = matching_regions(self.regions,hardware,shape,metadata)
+        self.visible_comparisons = [
+            matching_regions(self.history,hardware,shape,metadata,historical=True)[0],
+            matching_regions(self.predictions,hardware,shape,metadata)[0]]
         # Estimates stay stored but only draw when the shown frame matches them;
         # the hold frame may arrive before the live preview adopts its size.
         self.visible_preliminary, _ = matching_regions(self.preliminary,hardware,shape,metadata)
         self.visible_preliminary = {k: r for k, r in self.visible_preliminary.items() if k not in self.visible}
+        current = {**self.visible_preliminary,**self.visible}
+        reference = current.get('dmd')
+        if reference and not reference.centered and 'dmd' not in self.unconfirmed and self.coarse_tolerance:
+            for owner in ('slm1','slm2'):
+                item = current.get(owner)
+                if (item and not item.centered and owner not in self.unconfirmed
+                        and owner in self.history and item is not self.history[owner]
+                        and owner in self.visible_comparisons[1] and not item.limit_hint):
+                    delta = np.subtract(reference.center,item.center)
+                    if np.linalg.norm(delta)>self.coarse_tolerance:
+                        self.remeasured_guidance[owner] = (f'复测超限，请粗调 {owner.upper()}，使光斑在原始 CCD 上移动 '
+                                                          f'({delta[0]:+.2f}, {delta[1]:+.2f}) px。')
         reason = mismatch or reason
-        if self.selected not in self.visible and self.selected not in self.visible_preliminary:
+        if self.display_region(self.selected) is None:
             self.selected = None
-        if self.selected is None and (self.visible or self.visible_preliminary):
-            pool = self.visible or self.visible_preliminary
+        if self.selected is None and (current or any(self.visible_comparisons)):
+            pool = current or next(items for items in reversed(self.visible_comparisons) if items)
             self.selected = (c.mode if c is not None and c.mode in pool else
                              next((k for k in HARDWARE_ROIS if k in pool), next(iter(pool))))
         self.roi_list.set_selected(self.selected)
@@ -574,6 +678,10 @@ class CcdGeometryOverlay(QtCore.QObject):
         # Project only the thumbnail, without copying or resampling the full capture.
         bounds = np.float32([[0,0],[w,0],[w,h],[0,h]])-.5
         transform = cv2.getPerspectiveTransform(np.float32(selected.target),bounds)
+        if self.detail.dmd_pixels is not None:
+            raw,metadata = self.detail.dmd_pixels,{}
+        elif not self.detail.focus.raw_button.isHidden():
+            metadata = dict(metadata,preview_range=None)
         image = cv2.warpPerspective(raw,transform,(w,h))
         label.setPixmap(QtGui.QPixmap.fromImage(camera_qimage(image,metadata=metadata)))
         label.show()
@@ -585,14 +693,21 @@ class CcdGeometryOverlay(QtCore.QObject):
 
     def render(self, *_):
         w = self.window
+        regions = {**self.visible_preliminary, **self.visible}
+        self.coarse_button.setEnabled(all(k not in self.unconfirmed and k in regions and regions[k].axes and regions[k].matrix is not None
+                                          for k in HARDWARE_ROIS))
+        self.compare_controls.setVisible(any(self.visible_comparisons))
         selected = self.selected_region()
         for key, row in self.roi_list.rows.items():
-            region = self.visible.get(key) or self.visible_preliminary.get(key)
+            region = self.display_region(key)
             row.set_available(bool(region and region.target), bool(region and region.fov))
-            row.limit.setText(region.limit_hint if region else '')
-            row.limit.setVisible(bool(region and region.limit_hint))
-            row.limit.setToolTip(region.note if region and region.limit_hint else '')
-            row.remove_action.setEnabled(key in self.regions or key in self.preliminary)
+            hint = ('待复核' if key in self.unconfirmed else region.limit_hint) if region else ''
+            if key in self.remeasured_guidance:
+                hint = '复测偏差超限'
+            row.limit.setText(hint)
+            row.limit.setVisible(bool(hint))
+            row.limit.setToolTip(self.remeasured_guidance.get(key) or (region.note if region and region.limit_hint else ''))
+            row.remove_action.setEnabled(any(key in store for store in (self.regions,self.preliminary,self.history,self.predictions)))
             if region is not None and region.preliminary:
                 row.set_tooltip('聚焦估算 ROI · 未验证 · 仅供预览，正式结果以几何标定为准')
             else:
@@ -603,6 +718,12 @@ class CcdGeometryOverlay(QtCore.QObject):
         w.ccdDetailCalibrationFovButton.setEnabled(bool(selected and selected.fov))
         polygons = []
         centers = []
+        for check,items,color in zip(self.compare_checks,self.visible_comparisons,('#c1a892','#92cc78')):
+            if check.isChecked():
+                polygons.extend((r.target,color,QtCore.Qt.DashDotLine,check.text()+' · '+key.upper())
+                                for key,r in items.items() if self.shows(key,'target'))
+                polygons.extend((r.fov,color,QtCore.Qt.DashLine,check.text()+'外围视野 · '+key.upper())
+                                for key,r in items.items() if r.fov and self.shows(key,'fov'))
         for key,color,style in (('slm1','#ff6262',QtCore.Qt.SolidLine),
                                 ('slm2','#39d4ff',QtCore.Qt.DashLine),
                                 ('dmd','#ffe565',QtCore.Qt.DotLine),
@@ -633,7 +754,7 @@ class CcdGeometryOverlay(QtCore.QObject):
         axes = None
         if selected is not None and selected.axes and self.shows(self.selected, 'target'):
             axes = selected.axes
-        else:
+        elif selected is None:
             candidates = []
             if self.config is not None and self.config.mode in self.visible:
                 candidates.append(self.config.mode)
@@ -652,6 +773,91 @@ class CcdGeometryOverlay(QtCore.QObject):
             view.set_calibration_polygons(polygons,axes,centers)
         self.update_thumbnail()
 
+    def coarse_alignment(self):
+        from ..holography.alignment import coarse_roi_moves,local_axes,panel_axes
+        w = self.window
+        controller = w.holography
+        config = controller.ensure_dialog().values()
+        self.refresh()
+        regions = {**self.visible_preliminary, **self.visible}
+        def ready():
+            return w.camera_ready and not controller.active and all(
+                key in w.devices and w.transform_editable(key) for key in HARDWARE_ROIS)
+        if not self.coarse_button.isEnabled() or not ready():
+            raise ValueError('请连接三台显示设备与 CCD，暂停播放，并确认三组 ROI 均有方向标定。')
+        hardware = controller.hardware_signature(include_illumination=False)
+        try:
+            dmd,layers = coarse_roi_moves(config,hardware,{k:r.matrix for k,r in regions.items()},
+                                          {k:r.center for k,r in regions.items()},
+                                          centered={k for k,r in regions.items() if r.centered})
+        except np.linalg.LinAlgError as exc:
+            raise ValueError('已有 ROI 的方向矩阵不可用，请重新测量。') from exc
+        moves = {'dmd':dmd, **{k:r['delta_panel_px'] for k,r in layers.items()}}
+        lines = []
+        original = read_values(w)
+        changes = {}
+        devices = []
+        for key,(x,y) in moves.items():
+            line = f'{key.upper()} 加载区域 ΔX / ΔY {x:+d} / {y:+d} px'
+            values = {key+'Offset'+axis+'SpinBox':original[key+'Offset'+axis+'SpinBox']+d
+                      for axis,d in zip('XY',(x,y))}
+            if any(not getattr(w,name).minimum()<=v<=getattr(w,name).maximum() for name,v in values.items()):
+                raise ValueError(key.upper()+' 的粗对准结果超出设备偏移设置范围。')
+            if key in layers:
+                row = layers[key]
+                values.update(row['orientation'])
+                angle = values[key+'RotationSpinBox']
+                flips = '、'.join(label for side,label in [('Horizontal','横翻'),('Vertical','竖翻')]
+                                 if values[key+side+'FlipCheckBox'])
+                line += f'，方向 {angle:g}°'+(' '+flips if flips else '')
+                if row['rotation_blocked']:
+                    line += f'<br><b style="color:#b42318">{key.upper()} 旋转后超出面板，仅补偿中心，请粗调本片方向。</b>'
+                dx,dy = row['remaining_ccd_px']
+                if np.hypot(dx,dy)>config.align_tolerance_px:
+                    axes = '/'.join(a for a,b in zip('XY',row['limited_axes']) if b)
+                    line += (f'<br><b style="color:#b42318">{axes} 剩余偏差：粗调 {key.upper()}，'
+                             f'使光斑在原始 CCD 上移动 ({-dx:+.1f}, {-dy:+.1f}) px。</b>')
+            lines.append(line)
+            if any(value != original[name] for name,value in values.items()):
+                devices.append(key)
+                changes.update(values)
+        summary = '<br>'.join(lines)
+        after = geometric_identity(hardware)
+        after['settings'].update(changes)
+        predictions = {}
+        for key,move in moves.items():
+            r = regions[key]
+            if key=='dmd':
+                jac = local_axes(r.matrix) @ panel_axes(original,key).T
+                delta = np.array(move)+([original[key+'Offset'+axis+'SpinBox'] for axis in 'XY'] if r.centered else 0)
+                center = np.asarray(r.center)+jac@delta
+                linear = np.eye(2)
+            else:
+                row = layers[key]
+                jac = row['response_ccd_per_panel_px']
+                center = row['center_ccd_px']+jac@move
+                linear = jac@panel_axes(after['settings'],key)@panel_axes(original,key).T@np.linalg.inv(jac)
+            quad = (np.asarray(r.target)-r.center)@linear.T+center
+            predictions[key] = Region.measured(after,r.shape,quad,center,'补偿预测框')
+        if changes:
+            if QtWidgets.QMessageBox.question(w,'按已有 ROI 粗对准',summary+
+                    '<br><br>按 1:1 光路估算。将这些偏移和方向应用到加载区域？') != QtWidgets.QMessageBox.Yes:
+                return
+            if not ready() or geometric_identity(hardware)!=geometric_identity(controller.hardware_signature(include_illumination=False)):
+                raise ValueError('设备状态或位置已变化，请重新计算粗对准。')
+            try:
+                with controller.applied_panel_settings(original,changes,devices):
+                    pass
+            except Exception as exc:
+                raise ValueError(f'粗对准应用失败：{exc}') from exc
+        self.history = {key:regions[key] for key in moves}
+        self.predictions = predictions
+        self.coarse_tolerance = config.align_tolerance_px
+        self.cache_key = None
+        self.coarse_summary.setText('上次 ROI 粗对准（估算，需复测）<br>'+summary)
+        self.coarse_summary.show()
+        self.refresh()
+
     def focus(self, outer):
         self.refresh()
         selected = self.selected_region()
@@ -668,4 +874,7 @@ class CcdGeometryOverlay(QtCore.QObject):
             if not check.isEnabled():
                 raise ValueError('所选硬件的标定没有外围视野数据。' if outer else '所选硬件没有目标 ROI 数据。')
             check.setChecked(True)
+        for check,items in zip(self.compare_checks,self.visible_comparisons):
+            if items.get(self.selected) is selected:
+                check.setChecked(True)
         self.detail.view.focus_polygon(polygon)

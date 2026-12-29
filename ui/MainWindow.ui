@@ -544,13 +544,13 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                     <number>2</number>
                    </property>
                    <property name="minimum">
-                    <double>0.01</double>
+                    <double>0</double>
                    </property>
                    <property name="maximum">
                     <double>3600</double>
                    </property>
                    <property name="value">
-                    <double>1</double>
+                    <double>0</double>
                    </property>
                    <property name="suffix">
                     <string> s</string>
@@ -714,13 +714,13 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                     <number>2</number>
                    </property>
                    <property name="minimum">
-                    <double>0.01</double>
+                    <double>0</double>
                    </property>
                    <property name="maximum">
                     <double>3600</double>
                    </property>
                    <property name="value">
-                    <double>1</double>
+                    <double>0</double>
                    </property>
                    <property name="suffix">
                     <string> s</string>
@@ -2453,7 +2453,7 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
             <item>
              <widget class="QDoubleSpinBox" name="slmCaptureSettleSpinBox">
               <property name="toolTip">
-               <string>DMD 和 SLM 共用。所有图案加载完成后等待此时间，再采集 CCD。保存完成后才允许切换下一帧。</string>
+               <string>DMD 和 SLM 共用。设为 0 时自动按曝光时间等待，至少 1/60 秒。当前 CCD 图像保存完成后才切换下一帧。</string>
               </property>
               <property name="prefix"><string>稳定 </string></property>
               <property name="suffix"><string> s</string></property>
@@ -2895,7 +2895,7 @@ QPushButton#ccdDetailRoiApplyButton { background: #286bdb; color: white; border-
                         <property name="decimals"><number>2</number></property>
                         <property name="minimum"><double>0.01</double></property>
                         <property name="maximum"><double>3600</double></property>
-                        <property name="value"><double>2</double></property>
+                        <property name="value"><double>0.2</double></property>
                         <property name="suffix"><string> s</string></property>
                        </widget>
                       </item>

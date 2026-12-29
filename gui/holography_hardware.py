@@ -135,6 +135,8 @@ class HardwareBridge(QtCore.QObject):
             elif request.action == 'panels':
                 request.result = {key: (device.display.width, device.display.height)
                                   for key, device in window.devices.items()}
+            elif request.action == 'imaging_state':
+                window.holography.update_imaging(self.task,diagnostic=request.payload)
             else:
                 raise ValueError('未知标定硬件操作。')
         except Exception as exc:

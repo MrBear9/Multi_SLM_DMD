@@ -9,14 +9,14 @@ from PIL import Image
 
 from .dot_array import array_profile, detect, orientations, staged_details, staged_solution
 from .geometry import project, roi_info, validate_profile
-from .dmd_imaging import focal_length, imaging_probe, lens, match_reference, reference_pattern, reference_span, scan_reference
+from .dmd_imaging import focal_length, imaging_probe, lens, match_reference, paired_reference, reference_pattern, reference_span, scan_reference
 from .acquisition import load_capture
 from .sparse import generate_array, points
 from .geometry_exposure import lock_array_exposure, verify_locked_exposure
 from .diagnostics import save_capture_preview
 from .focus_scan import scan_focus
 from .sparse_matching import alignment_points
-from .alignment_moves import closest_move, common_origin, panel_bounds
+from .alignment_moves import closest_move, common_origin, panel_bounds, rotated_size
 
 
 LAYERS = ('slm1', 'slm2')
@@ -115,15 +115,19 @@ def local_axes(matrix):
     return np.column_stack((x-origin,y-origin))
 
 
+def panel_axes(settings, key):
+    angle = np.deg2rad(settings.get(key+'RotationSpinBox',0))
+    rotation = np.array([[np.cos(angle),-np.sin(angle)],[np.sin(angle),np.cos(angle)]])
+    flips = [bool(settings.get(key+axis+'FlipCheckBox')) for axis in ('Horizontal','Vertical')]
+    return rotation @ np.diag(1-2*np.array(flips,int))
+
+
 def panel_orientation(settings, key, measured, reference):
     """Compose the relative optical rotation/reflection with the existing panel transform."""
     relative = np.linalg.solve(local_axes(measured),local_axes(reference))
     u,_,vt = np.linalg.svd(relative)
-    angle = np.deg2rad(settings.get(key+'RotationSpinBox',0))
-    h = bool(settings.get(key+'HorizontalFlipCheckBox',False))
     v = bool(settings.get(key+'VerticalFlipCheckBox',False))
-    rotation = np.array([[np.cos(angle),-np.sin(angle)],[np.sin(angle),np.cos(angle)]])
-    desired = rotation @ np.diag([1-2*h,1-2*v]) @ u @ vt
+    desired = panel_axes(settings,key) @ u @ vt
     h = bool((np.linalg.det(desired)<0) != v)
     angle = np.degrees(np.arctan2(desired[1,0],desired[0,0])) + (180 if h else 0)
     return {key+'RotationSpinBox':round((angle+180)%360-180,1),
@@ -135,6 +139,40 @@ def axis_residual(matrix, reference, span):
     # Compare directions at the measured half-span, independent of optical magnification.
     target *= np.linalg.norm(axes,axis=0)/np.linalg.norm(target,axis=0)
     return float(np.max(np.linalg.norm((axes-target)*np.asarray(span)/2,axis=0)))
+
+
+def coarse_roi_moves(config, hardware, matrices, centers, *, centered=()):
+    """Estimate panel moves from the current ROI maps, without a trial displacement."""
+    settings = hardware['settings']
+    reference = matrices['dmd']
+    center = np.asarray(centers['dmd'])
+    axes = local_axes(reference) @ panel_axes(settings,'dmd').T
+    def from_measurement(key,response):
+        if key in centered:
+            return response @ [settings.get(key+'Offset'+axis+'SpinBox',0) for axis in 'XY']
+        return np.zeros(2)
+    center = center+from_measurement('dmd',axes)
+    layers = {}
+    for key in LAYERS:
+        matrix = matrices[key]
+        orientation = panel_orientation(settings,key,matrix,reference)
+        display = hardware['displays'][key]
+        size = rotated_size(config.shape(key)[::-1],orientation[key+'RotationSpinBox'])
+        blocked = size[0]>display['width'] or size[1]>display['height']
+        if blocked:
+            orientation = {name:settings.get(name,False if name.endswith('CheckBox') else 0.) for name in orientation}
+        # SLM maps use target-plane micrometres. In the 1:1 path a shifted
+        # pupil moves the focus by one physical panel pitch per panel pixel.
+        response = local_axes(matrix) @ panel_axes(settings,key).T * getattr(config,key+'_pitch_um')
+        layers[key] = dict(center_ccd_px=np.asarray(centers[key])+from_measurement(key,response),response_ccd_per_panel_px=response,
+                           move_bounds=panel_bounds(config,hardware,key,orientation),orientation=orientation,
+                           rotation_blocked=blocked)
+    move = common_origin(center,axes,panel_bounds(config,hardware,'dmd'),layers,config.align_tolerance_px)
+    target = center+axes@move
+    for row in layers.values():
+        plan_move(row,target,config.align_tolerance_px)
+        row['remaining_ccd_px'] = row['error_ccd_px']+row['response_ccd_per_panel_px']@row['delta_panel_px']
+    return move,layers
 
 
 def run_alignment(job, config, rpc, emit):
@@ -216,18 +254,43 @@ def run_alignment(job, config, rpc, emit):
     lens_path = save('dmd_lens',lens(dmd,nominal))
     def relay(name, pattern, trial=None):
         return capture(name,pattern,'slm2',lens_path,trial=trial,relay=True)
+    raw_shape = None
+    def capture_reference(dark_name,name,pattern):
+        nonlocal raw_shape
+        def acquire_pair():
+            bg,_ = relay(dark_name,dark)
+            return relay(name,pattern)[0],bg
+        raw,bg = paired_reference(acquire_pair,dmd.camera_white)
+        raw_shape = list(raw.shape[:2])
+        return raw,bg
     measurement_errors = []
     try:
-        exposure = lock_array_exposure(config,job,root,
-            lambda pattern,name,value: relay('dmd_'+name,pattern,value),[reference],emit)
-        ref_exposure = exposure
-        background,_ = relay('dmd_dark',dark)
+        def meter():
+            nonlocal exposure
+            exposure = lock_array_exposure(config,job,root,
+                lambda pattern,name,value: relay('dmd_'+name,pattern,value),[reference],emit,dark_phase=dark)
+        meter()
         samples = []
         def acquire(f, displaced):
             save('dmd_lens',lens(dmd,f))
             emit('log',message=f'DMD 辅助成像 · SLM2 透镜 {f:.3f} mm')
-            return relay('dmd_shifted' if displaced else 'dmd_reference',shifted if displaced else reference)[0]
-        best,warning,match = scan_reference(dmd,background,acquire,samples)
+            return capture_reference('dmd_dark','dmd_shifted' if displaced else 'dmd_reference',shifted if displaced else reference)
+        hint = job.get('dmd_focus_hint_mm')
+        attempt = 0
+        while True:
+            first = len(samples)
+            best,warning,match = scan_reference(dmd,acquire,samples,hint,
+                meter if config.geometry_auto_exposure else None,full_sweep=attempt==2)
+            if not warning or attempt == 2:
+                break
+            has_peak = any(row.get('concentration',0)>0 for row in samples[first:])
+            attempt = attempt+1 if has_peak else 2
+            hint = best if attempt == 1 else nominal+dmd.dmd_focus_coarse_step_mm/2
+            search = '在候选焦距附近精扫' if attempt == 1 else '扩大至配置范围'
+            emit('log',message=f'DMD 在 {best:.3f} mm 待复核：{warning}。{search}。')
+            if config.geometry_auto_exposure:
+                meter()
+        ref_exposure = exposure
         focus = dict(theory_mm=nominal,selected_mm=best,error_mm=best-nominal,samples=samples)
         (root/'dmd_focus.json').write_text(json.dumps(focus,indent=2),encoding='utf8')
         if warning:
@@ -239,12 +302,12 @@ def run_alignment(job, config, rpc, emit):
         center = ref_xy[ref_ids==center_id][0]
         image_size = [config.reference_width,config.reference_height]
         outline = replace(dmd,target_width_um=image_size[0],target_height_um=image_size[1])
-        ref_quad = roi_info(ref_matrix,outline,background.shape[:2])['quad']
+        ref_quad = roi_info(ref_matrix,outline,raw_shape)['quad']
         emit('log',message=f'DMD 辅助透镜实测 {best:.3f} mm，理论 {nominal:.3f} mm，偏差 {best-nominal:+.3f} mm。')
         reference_data = dict(reference_ccd_px=center.tolist(),reference_pattern_size_px=list(shape[::-1]),
             reference_size_px=image_size,reference_quad_ccd_px=ref_quad,reference_centers_ccd_px=ref_xy.tolist(),
             reference_matched_ids=(ref_ids+1).tolist(),reference_matrix=ref_matrix.tolist(),reference_focus=focus,
-            reference_exposure_us=ref_exposure,raw_shape=list(background.shape[:2]),hardware=job['hardware'])
+            reference_exposure_us=ref_exposure,raw_shape=raw_shape,hardware=job['hardware'])
     except CaptureFailure:
         raise
     except (ValueError,cv2.error) as exc:
@@ -361,17 +424,13 @@ def run_alignment(job, config, rpc, emit):
         layers[key] = row
         trials[key] = orientation,base,coarse
 
-    angle = np.deg2rad(baseline.get('dmdRotationSpinBox',0))
-    rotation = np.array([[np.cos(angle),-np.sin(angle)],[np.sin(angle),np.cos(angle)]])
-    flips = np.diag([1-2*bool(baseline.get('dmd'+side+'FlipCheckBox')) for side in ('Horizontal','Vertical')])
-    dmd_axes = local_axes(ref_matrix) @ (rotation@flips).T
+    dmd_axes = local_axes(ref_matrix) @ panel_axes(baseline,'dmd').T
     box = panel_bounds(config,hardware,'dmd')
     trial_box = panel_bounds(config,hardware,'dmd',probe=True)
     box = np.array([np.maximum(box[0],trial_box[0]),np.minimum(box[1],trial_box[1])])
     dmd_move = common_origin(center,dmd_axes,box,layers,config.align_tolerance_px)
     def check_relay_position(name):
-        bg,_ = relay(name+'_dark',dark)
-        raw,_ = relay(name+'_reference',reference)
+        raw,bg = capture_reference(name+'_dark',name+'_reference',reference)
         matrix,_,ids,xy,_ = match_reference(dmd,raw,bg)
         predicted = project(ref_matrix,points(dmd)[ids])+dmd_axes@dmd_move
         if center_id not in ids or np.linalg.norm(predicted-xy,axis=1).max()>config.align_tolerance_px:
@@ -430,8 +489,7 @@ def run_alignment(job, config, rpc, emit):
             locked_exposure_us=exposure,focus_distance_mm=selected,theory_distance_mm=theory,focus_error_mm=selected-theory,
             verification_max_px=max(profile['validation_errors_px']))
     exposure = ref_exposure
-    final_bg,_ = relay('dmd_dark_verify',dark)
-    repeat,_ = relay('dmd_reference_verify',reference)
+    repeat,final_bg = capture_reference('dmd_dark_verify','dmd_reference_verify',reference)
     _,_,ids,xy,_ = match_reference(dmd,repeat,final_bg)
     if (center_id not in ids or np.linalg.norm(xy[ids==center_id][0]-center)>config.align_tolerance_px
             or np.linalg.norm(project(ref_matrix,points(dmd)[ids])-xy,axis=1).max()>config.align_tolerance_px):
@@ -449,7 +507,7 @@ def run_alignment(job, config, rpc, emit):
     aligned = all(row['aligned'] for row in layers.values())
     report = dict(reference_data,schema=3,kind='dmd_slm_alignment',layers=layers,original_coordinates=coordinates,
         original_reference_ccd_px=reference_data['reference_ccd_px'],reference_ccd_px=center.tolist(),
-        reference_quad_ccd_px=roi_info(ref_matrix,outline,background.shape[:2])['quad'],reference_matrix=ref_matrix.tolist(),
+        reference_quad_ccd_px=roi_info(ref_matrix,outline,raw_shape)['quad'],reference_matrix=ref_matrix.tolist(),
         reference_centers_ccd_px=ref_xy.tolist(),reference_matched_ids=(ref_ids+1).tolist(),dmd_delta_panel_px=dmd_move,
         array_count=0,array_mode=config.array_mode,aligned=aligned,
         status='verified_pending_confirmation' if aligned else 'partial_pending_confirmation')

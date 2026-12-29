@@ -3151,6 +3151,34 @@ QFrame[deviceSection="true"] {border:none;border-radius:0;border-top:1px solid #
           </widget>
          </item>
          <item>
+          <widget class="QGroupBox" name="dmdFocusGroup">
+           <property name="title"><string>DMD 辅助成像 · 焦距扫描（理论值两侧）</string></property>
+           <layout class="QHBoxLayout" name="dmdFocusFields">
+            <item><widget class="QLabel" name="dmd_focus_range_percentLabel"><property name="text"><string>扫描范围</string></property></widget></item>
+            <item><widget class="QDoubleSpinBox" name="dmd_focus_range_percent">
+             <property name="suffix"><string>%</string></property>
+             <property name="minimum"><double>0.1</double></property>
+             <property name="maximum"><double>99.9</double></property>
+             <property name="singleStep"><double>1</double></property>
+            </widget></item>
+            <item><widget class="QLabel" name="dmd_focus_coarse_step_mmLabel"><property name="text"><string>粗扫步长</string></property></widget></item>
+            <item><widget class="QDoubleSpinBox" name="dmd_focus_coarse_step_mm">
+             <property name="suffix"><string> mm</string></property>
+             <property name="minimum"><double>0.1</double></property>
+             <property name="maximum"><double>100</double></property>
+             <property name="singleStep"><double>0.1</double></property>
+            </widget></item>
+            <item><widget class="QLabel" name="dmd_focus_fine_step_mmLabel"><property name="text"><string>精扫步长</string></property></widget></item>
+            <item><widget class="QDoubleSpinBox" name="dmd_focus_fine_step_mm">
+             <property name="suffix"><string> mm</string></property>
+             <property name="minimum"><double>0.01</double></property>
+             <property name="maximum"><double>10</double></property>
+             <property name="singleStep"><double>0.01</double></property>
+            </widget></item>
+           </layout>
+          </widget>
+         </item>
+         <item>
           <widget class="QGroupBox" name="focusGroup">
            <layout class="QHBoxLayout" name="focusFields">
             <property name="spacing">

@@ -22,6 +22,7 @@ class FocusTrack:
     exposure: float = None
     background: np.ndarray = None
     ids: np.ndarray = None
+    alignment_retry: int = 0
 
 
 def estimate_roi(config, xy, raw_shape, *, ids=None, target_um=None):
@@ -135,7 +136,7 @@ def focus_changed(raw, background, centers, white, reference):
     except ValueError:
         return True
     shift = np.median(np.linalg.norm(xy-centers, axis=1))
-    return abs(score-reference) > .06*reference or shift >= 2.
+    return abs(score-reference) > .12*reference or shift >= 2.
 
 
 def scan_focus(config, job, root, capture, emit, *, rpc=None):
@@ -160,7 +161,7 @@ def scan_focus(config, job, root, capture, emit, *, rpc=None):
         try:
             report = scan_round(config, job, root, capture, emit, phase, track)
         except ExposureNotReady as exc:
-            if not testing:
+            if not testing and not aligning:
                 raise
             report = dict(layer=key, initial_mm=start, selected_mm=None, warning=str(exc), samples=[])
         selected = report['selected_mm']
@@ -179,6 +180,15 @@ def scan_focus(config, job, root, capture, emit, *, rpc=None):
         temp.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
         temp.replace(path)
         if not testing:
+            if aligning and track.alignment_retry < 2 and (selected is None or report.get('warning')):
+                ranked = [r for r in report['samples'] if r.get('score',0)>0]
+                if ranked and cycle == 1:
+                    track = FocusTrack(alignment_retry=1,distance=max(ranked,key=lambda r:r['score'])['distance_mm'])
+                    emit('log',message=f'{key.upper()} 焦点待复核，从 {track.distance:g} mm 附近重新精扫。')
+                else:
+                    track = FocusTrack(alignment_retry=2,distance=min(config.focus_bounds()[1],start+config.focus_coarse_step_mm/2))
+                    emit('log',message=f'{key.upper()} 焦点待复核，重新搜索配置范围。')
+                continue
             if selected is None:
                 raise ValueError(f'{key.upper()} 聚焦未确认：'+(report.get('warning') or '扫描范围内未找到可匹配的点阵，请核对初始距离和曝光。'))
             if aligning and report.get('warning'):
@@ -273,7 +283,7 @@ def scan_round(config, job, root, capture, emit, phase, track=None):
             emit('log', message=f'{key.upper()} {distance:g} mm，跳过：{exc}')
 
     if track is None:
-        # Single-SLM geometry and full-path alignment use their original five probes.
+        # Single-SLM geometry uses its original five probes.
         for offset in (0, -5, 5, -10, 10):
             sample(start*(1+offset/100))
         if winner:
@@ -284,22 +294,27 @@ def scan_round(config, job, root, capture, emit, phase, track=None):
                     exposure_us=actual, samples=records)
 
     coarse = config.focus_coarse_step_mm
+    retry = track.alignment_retry
     fine = min(coarse, config.focus_fine_step_mm)
     center = track.distance or start
+    if retry == 1 and track.distance:
+        radius = coarse
+        coarse = max(fine,coarse/4)
+        low,high = max(low,round(center-radius,3)),min(high,round(center+radius,3))
     sample(center)
     if not tracking:
         # As soon as the array is visible, stay near it. On a flat, defocused
         # plateau continue outwards until there is a direction to follow.
         for n in count(1):
-            if winner and center not in scores:
+            if retry < 2 and winner and center not in scores:
                 break
             sample(center-n*coarse)
-            if winner and center not in scores:
+            if retry < 2 and winner and center not in scores:
                 break
             sample(center+n*coarse)
             if low in seen and high in seen:
                 break
-            if winner and (len(scores)<len(records) or min(scores.values()) < .995*winner['score']):
+            if retry < 2 and winner and (len(scores)<len(records) or min(scores.values()) < .995*winner['score']):
                 break
 
     step = min(coarse, max(2*fine, coarse/4)) if tracking else coarse
@@ -339,13 +354,39 @@ def scan_round(config, job, root, capture, emit, phase, track=None):
     # The last trial is usually off focus. Always redisplay and measure the
     # chosen phase before claiming a lock, even outside the target tolerance.
     emit('focus_sample', distance_mm=selected, best_mm=selected)
-    raw, value = capture(phase(selected), 'focus_hold', exposure)
-    verify_locked_exposure(actual, value)
-    try:
-        reference = concentration(raw, background, best_xy, track_white=config.camera_white)
-    except ValueError:
-        report.update(selected_mm=None, warning='最佳点复核丢失，重新定位')
+    peak = winner['score']*config.array_count/winner['matched']
+    aligning = config.operation == 'alignment'
+    def verify_focus():
+        good = 0
+        for _ in range(3 if aligning or (job or {}).get('focus_only') else 1):
+            raw,value = capture(phase(selected),'focus_hold',exposure)
+            verify_locked_exposure(actual,value)
+            xy = best_xy.copy()
+            try:
+                reference = concentration(raw,background,xy,track_white=config.camera_white)
+            except ValueError:
+                continue
+            if abs(reference-peak)<=.1*peak:
+                good += 1
+                if good >= (2 if aligning else 1):
+                    return raw,xy,reference
+        return None
+
+    held = verify_focus()
+    if held is None and aligning and config.geometry_auto_exposure:
+        emit('log',message=f'{key.upper()} 在 {selected:g} mm 保持焦距，重新测光并复拍。')
+        camera = dict(job['hardware']['camera'],exposure=actual)
+        retry_job = dict(job,hardware=dict(job['hardware'],camera=camera))
+        exposure = lock_array_exposure(config,retry_job,root,
+            lambda img,name,v:capture(img,'exposure_verify_'+name,v),[phase(selected)],emit)
+        background,actual = capture(np.zeros_like(phase(selected)),'focus_background',exposure)
+        verify_locked_exposure(exposure,actual)
+        report['exposure_us'] = actual
+        held = verify_focus()
+    if held is None:
+        report.update(selected_mm=None, warning='最佳光斑复拍不稳定')
         return report
+    raw,best_xy,reference = held
     warning = ''
     if selected in (low, high):
         warning = '最佳点在扫描边界，请核对扫描范围'
@@ -353,28 +394,63 @@ def scan_round(config, job, root, capture, emit, phase, track=None):
         warning = '峰值两侧有效样本不足，暂留最佳光斑'
     elif flat or any(score == winner['score'] and abs(z-selected)>step+.001 for z,score in scores.items()):
         warning = '清晰度变化过小，距离待确认'
-    peak = winner['score']*config.array_count/winner['matched']
-    if abs(reference-peak) > .1*peak:
-        report.update(selected_mm=None, warning='复核时光斑已变化，正在重新定位')
-        return report
     track.xy, track.distance, track.ids = best_xy, selected, best_ids
     track.background, track.exposure = background, actual
     error = round(selected-start, 3)
     report.update(error_mm=error, tolerance_mm=config.focus_tolerance_mm, warning=warning,
                   reference_score=reference, passed=not warning and abs(error)<config.focus_tolerance_mm)
-    try:
+    def held_roi():
         # Re-identify IDs in the held frame; tracking centroids are for focus scoring.
         camera = candidates(raw,background,None,config)
         if config.array_count == 81:
             final_xy, final_ids = regular_grid(camera).reshape(-1,2), None
         else:
             _, _, final_ids, final_xy, _ = match_layout(config,camera)
-        estimate = estimate_roi(config, final_xy, raw.shape[:2], ids=final_ids,
-                                target_um=(job or {}).get('focus_target_um'))
-    except (ValueError, cv2.error, np.linalg.LinAlgError) as exc:
-        report['roi_warning'] = str(exc)
-        estimate = None
-    if estimate is not None:
-        estimate['distance_mm'] = selected
-        report['roi_estimate'] = estimate
+        return estimate_roi(config, final_xy, raw.shape[:2], ids=final_ids,
+                            target_um=(job or {}).get('focus_target_um'))
+    for attempt in range(2):
+        try:
+            estimate = held_roi()
+            estimate['distance_mm'] = selected
+            report['roi_estimate'] = estimate
+            break
+        except (ValueError, cv2.error, np.linalg.LinAlgError) as exc:
+            if attempt or not ((job or {}).get('focus_only') and key=='slm2'):
+                report['roi_warning'] = str(exc)
+                break
+        emit('log',message='SLM2 保持最佳焦距，复核曝光并重拍 ROI。')
+        if config.geometry_auto_exposure:
+            camera = dict(job['hardware']['camera'],exposure=actual)
+            retry_job = dict(job,hardware=dict(job['hardware'],camera=camera))
+            try:
+                exposure = lock_array_exposure(config,retry_job,root,
+                    lambda img,name,v:capture(img,'exposure_focus_roi_'+name,v),[phase(selected)],emit)
+            except ExposureNotReady as exc:
+                # Return the camera to the previous lock after an unsuccessful preflight.
+                raw,value = capture(phase(selected),'focus_hold',actual)
+                verify_locked_exposure(actual,value)
+                report['roi_warning'] = str(exc)
+                break
+        background,actual = capture(np.zeros_like(phase(selected)),
+                                    'focus_background',exposure)
+        verify_locked_exposure(exposure,actual)
+        raw,value = capture(phase(selected),'focus_hold',exposure)
+        verify_locked_exposure(actual,value)
+        try:
+            xy = best_xy.copy()
+            reference = concentration(raw,background,xy,track_white=config.camera_white)
+        except ValueError as exc:
+            # A failed ROI retake is not evidence of motion. Resume the existing
+            # focus monitor at its verified exposure and let it confirm any drift.
+            if actual != track.exposure:
+                track.background,value = capture(np.zeros_like(phase(selected)),'focus_background',track.exposure)
+                verify_locked_exposure(track.exposure,value)
+                _,value = capture(phase(selected),'focus_hold',track.exposure)
+                verify_locked_exposure(track.exposure,value)
+            else:
+                track.background = background
+            report['roi_warning'] = str(exc)
+            break
+        track.xy,track.exposure,track.background = xy,actual,background
+        report.update(reference_score=reference,exposure_us=actual)
     return report

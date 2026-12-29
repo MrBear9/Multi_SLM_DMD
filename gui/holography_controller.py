@@ -1,4 +1,5 @@
 """External-process orchestration; hardware remains owned by the main GUI."""
+from contextlib import contextmanager
 from dataclasses import asdict, replace
 from datetime import datetime
 import hashlib
@@ -12,9 +13,9 @@ from PIL import Image
 from PyQt5 import QtCore
 
 from ..holography.config import HolographyConfig
-from .dmd_imaging import DmdImagingTask
+from .dmd_imaging import DmdImagingTask, ReferenceExposureTask
 from .holography_hardware import HardwareBridge, CaptureTask
-from .configuration import input_path, read_values
+from .configuration import centered_panel, input_path, read_values
 from ..holography.direct_plan import phase_shape
 
 
@@ -26,16 +27,15 @@ class HolographyCaptureTask(CaptureTask):
         xy = np.asarray(self.payload['centers'], dtype=float)
         background = np.load(self.root/'captures'/'focus_background'/'raw.npy', allow_pickle=False)
         # No SDK parameter changes, SLM uploads or disk writes while holding.
-        watch = replace(self.config, settle_seconds=.12, discard_frames=0)
+        watch = replace(self.config, settle_seconds=.12, discard_frames=0, average_frames=1)
         changed = 0
-        while not self.isInterruptionRequested() and changed < 2:
+        while not self.isInterruptionRequested() and changed < 5:
             raw, metadata, _ = self.io('capture', watch)
             frame = metadata[0]
             if frame.get('auto'):
                 raise ValueError('聚焦监测期间相机没有保持固定曝光。')
             verify_locked_exposure(report['exposure_us'], frame.get('exposure', report['exposure_us']))
-            moved = frame.get('saturated_fraction', 0.) >= .001 or focus_changed(
-                raw, background, xy, self.payload['white'], report['reference_score'])
+            moved = focus_changed(raw, background, xy, self.payload['white'], report['reference_score'])
             changed = changed+1 if moved else 0
         return {}
 
@@ -88,6 +88,8 @@ class HolographyController(QtCore.QObject):
         self.alignment_result = self.pending_alignment = None
         self.point_selection = None
         self.focus_only = False
+        self.centered_test = None
+        self.dmd_focus_hint = None
 
     @property
     def active(self):
@@ -155,7 +157,7 @@ class HolographyController(QtCore.QObject):
                         ccdAutoExposureCheckBox=w.camera_parameters.get('auto', False))
         return settings
 
-    def start_imaging(self):
+    def start_imaging(self, *, centered=False):
         from ..holography.acquisition import sync_levels
         from ..holography.dmd_imaging import focal_length, imaging_probe
         w = self.window
@@ -174,7 +176,8 @@ class HolographyController(QtCore.QObject):
                     geometry_search_roi={}, average_frames=1)
         packet = w.camera_preview_packet
         sync_levels(c, w.camera_parameters, packet[0] if packet else None)
-        c = imaging_probe(c)
+        display = w.devices['slm2'].display
+        c = imaging_probe(c,dict(width=display.width,height=display.height))
         c.array_count = 49 if c.array_count == 49 else 25
         nominal = focal_length(c)
         dmd = w.devices['dmd'].display
@@ -184,43 +187,112 @@ class HolographyController(QtCore.QObject):
         c.settle_seconds = min(.1, c.settle_seconds)
         if not (c.geometry_auto_exposure and w.camera_parameters.get('exposure_range')):
             self.validate_exposure(w.camera_parameters['exposure'])
-        settings = self.hardware_settings()
+        self.original = self.hardware_settings()
+        self.centered_test = 'dmd' if centered else None
+        settings = centered_panel(self.original,'slm2',native=True)
+        settings = centered_panel(settings,'slm1',native=True)
+        if centered:
+            settings = centered_panel(settings,'dmd')
         self.bridge.directory = tempfile.TemporaryDirectory(prefix='dmd_imaging_')
-        task = DmdImagingTask(c, Path(self.bridge.directory.name), settings, w.camera_parameters.copy(), self)
+        task = DmdImagingTask(c, Path(self.bridge.directory.name), settings, dict(w.camera_parameters,dmd_focus_hint_mm=self.dmd_focus_hint), self)
         self.capture_task = self.bridge.task = task
         self.focus_only, self.stopping = True, False
         ui.hide()
         panel = w.ccd_detail.focus
         panel.begin_imaging(c, nominal)
+        task.preview_pair.connect(w.ccd_detail.dmd_preview_pair)
         task.requested.connect(self.bridge.dispatch)
         task.progress.connect(panel.display)
         task.finished.connect(self.finish_imaging)
         w.update_actions()
         task.start()
 
-    def finish_imaging(self):
-        task = self.capture_task
-        if not isinstance(task, DmdImagingTask) or (not self.stopping and self.sender() is not task):
+    def prepare_batch(self, master, resume):
+        from ..holography.config import HolographyConfig
+        w = self.window
+        if self.active:
+            raise ValueError('请先结束当前测量。')
+        settings = read_values(w)
+        params = w.camera_parameters
+        settings.update(ccdExposureSpinBox=params['exposure'],ccdGainSpinBox=params['gain'],ccdAutoExposureCheckBox=True)
+        settle = w.slmCaptureSettleSpinBox.value() or .1
+        config = HolographyConfig(average_frames=1,discard_frames=1,settle_seconds=max(.05,settle))
+        payload = dict(params,region=w.ccd_detail.geometry_overlay.exposure_region())
+        if 'dmd' in w.group_for(master) and w.network_dmd() is None and params.get('exposure_range'):
+            payload['reference_size'] = w.inputs.source_sizes.get('dmd')
+        self.bridge.directory = tempfile.TemporaryDirectory(prefix='ccd_batch_reference_')
+        task = ReferenceExposureTask(config,Path(self.bridge.directory.name),settings,payload,self)
+        self.capture_task = self.bridge.task = task
+        self.focus_only,self.stopping = True,False
+        task.requested.connect(self.bridge.dispatch)
+        def finished():
+            cancelled = self.stopping or w.disconnecting or w.closing
+            self.capture_task = self.bridge.task = None
+            self.focus_only = False
+            error = task.error
+            try:
+                if payload.get('reference_size'):
+                    w.inputs.restore_display('dmd',settings)
+            except Exception as exc:
+                error = f'恢复 DMD 输入失败：{exc}'
+            try:
+                self.bridge.directory.cleanup()
+            except OSError as exc:
+                self.log(f'参考图仍被设备占用：{exc}')
+            self.bridge.directory = None
+            if cancelled or error:
+                if w.camera is not None:
+                    w.camera.submit('parameters',settings['ccdExposureSpinBox'],settings['ccdGainSpinBox'],True)
+                w.pause(master)
+                if error and not cancelled:
+                    w.on_camera_warning(error)
+            else:
+                w.batch_exposure = (master,settings,task.result)
+                w.guard(resume)
+            task.deleteLater()
+            self.finish_devices()
+        task.finished.connect(finished)
+        w.update_actions()
+        w.statusBar().showMessage('同步采集准备 · 黑白参考测光' if payload.get('reference_size') else '同步采集准备 · 锁定当前曝光')
+        task.start()
+
+    def update_imaging(self, task, *, diagnostic=False):
+        if self.stopping or self.capture_task is not task:
             return
         panel = self.window.ccd_detail.focus
-        if not self.stopping and task.result is not None:
-            f, warning = task.result
-            if task.reference:
-                c = task.config
-                self.window.ccd_detail.geometry_overlay.remember_dmd(
-                    *task.reference,self.hardware_signature(include_illumination=False),
-                    '辅助成像 ROI', task.centers, True,
-                    [c.align_dmd_width,c.align_dmd_height],[c.reference_width,c.reference_height],matrix=task.mapping)
-            self.window.capture_export.hold_imaging(task)
-            message = f'暂留焦距 {f:.3f} mm · ROI 未更新' if warning else f'保持焦距 {f:.3f} mm'
-            panel.display(message + ('  ·  '+warning if warning else ''),
-                          '#ffcd75' if warning else '#63f7a5')
-            # Keep the display reservation, without a polling thread, until exit.
+        overlay = self.window.ccd_detail.geometry_overlay
+        f,warning = task.result
+        detail = self.window.ccd_detail
+        # The last unshifted capture confirms this particular lens and exposure.
+        detail.dmd_locked = not warning and detail.dmd_pair is not None and detail.dmd_pair[0][0] is task.packet[0]
+        if warning:
+            overlay.mark_unconfirmed('dmd')
+            if diagnostic:
+                self.window.capture_export.hold_imaging(task)
+            else:
+                self.window.capture_export.held = None
+                self.window.capture_export.update_actions()
+            panel.display(f'{f:.3f} mm · ROI 待复测 · {warning}', '#ffcd75')
             return
+        self.dmd_focus_hint = f
+        c = task.config
+        overlay.remember_dmd(*task.reference,self.hardware_signature(include_illumination=False),
+            '辅助成像 ROI',task.centers,True,[c.align_dmd_width,c.align_dmd_height],
+            [c.reference_width,c.reference_height],matrix=task.mapping,centered=bool(self.centered_test))
+        self.window.capture_export.hold_imaging(task)
+        panel.display(f'保持焦距 {f:.3f} mm · 正在监测点阵', '#63f7a5')
+
+    def finish_imaging(self):
+        task = self.capture_task
+        if not isinstance(task, DmdImagingTask) or self.sender() is not task:
+            return
+        panel = self.window.ccd_detail.focus
+        self.window.ccd_detail.end_dmd_preview()
         self.window.capture_export.held = None
         self.capture_task = self.bridge.task = None
         self.focus_only = False
-        error = self.restore_hardware(task.settings)
+        error = self.restore_hardware(self.original)
+        self.original = None
         if not self.stopping or error:
             panel.display(error or task.error, '#ffb190', 26)
             panel.exit.setEnabled(True)
@@ -229,7 +301,7 @@ class HolographyController(QtCore.QObject):
         task.deleteLater()
         self.finish_devices()
 
-    def start(self, operation=None, *, array_count=None, focus_key=None):
+    def start(self, operation=None, *, array_count=None, focus_key=None,centered=False):
         if self.active:
             raise ValueError('请先完成当前全息任务。')
         w, ui = self.window, self.ensure_dialog()
@@ -245,6 +317,9 @@ class HolographyController(QtCore.QObject):
             active = w.inputs.preview.probes.get(focus_key)
             if active and w.inputs.tests.get(focus_key,(None,None))[1] == active[0]:
                 config.array_count = active[1].array_count
+                centered = centered or w.inputs.tests[focus_key][0].startswith('机械粗调 · ')
+            if centered and config.array_count not in (25,49):
+                config.array_count = 25
             config = config.focus_probe(focus_key)
             # ToupTek already flushes its queue and drops the in-flight frame after settling.
             if w.camera_parameters.get('camera', {}).get('vendor') == 'ToupTek':
@@ -351,8 +426,13 @@ class HolographyController(QtCore.QObject):
         self.root = root
         hardware = self.hardware_signature(self.original['ccdExposureSpinBox']) if config.live else None
         job = {'config': asdict(config), 'output': str(root), 'hardware': hardware}
+        if config.operation=='alignment':
+            job['dmd_focus_hint_mm'] = self.dmd_focus_hint
         if focus_key:
             job['focus_only'] = True
+            if centered:
+                job['centered_panel'] = focus_key
+                hardware['settings'] = centered_panel(hardware['settings'],focus_key)
             if focus_target_um:
                 job['focus_target_um'] = focus_target_um
         job_path = root/'job.json'
@@ -360,6 +440,7 @@ class HolographyController(QtCore.QObject):
         if config.live:
             self.bridge.directory = tempfile.TemporaryDirectory(prefix='holography_display_')
         self.focus_only = bool(focus_key)
+        self.centered_test = focus_key if centered else None
         if focus_key:
             self.previous_task = self.config, self.geometry_result, self.alignment_result
             ui.hide()
@@ -488,12 +569,10 @@ class HolographyController(QtCore.QObject):
             self.window.ccd_detail.focus.hold(message['report'])
             if message['report'].get('roi_warning'):
                 overlay = self.window.ccd_detail.geometry_overlay
-                overlay.preliminary.pop(self.config.mode,None)
-                overlay.cache_key = None
-                overlay.refresh()
+                overlay.mark_unconfirmed(self.config.mode)
             elif message['report'].get('roi_estimate'):
                 self.window.ccd_detail.geometry_overlay.remember_focus(
-                    message['report'], self.hardware_signature(include_illumination=False))
+                    message['report'], self.hardware_signature(include_illumination=False),centered=bool(self.centered_test))
             self.start_capture(self.original, message)
         elif kind == 'geometry_exposure_locked':
             if self.stopping or self.process_done:
@@ -586,6 +665,8 @@ class HolographyController(QtCore.QObject):
                         Image.new('L',(display.width,display.height),0).save(path)
                     paths[key] = str(path)
             settings = dict(self.original)
+            if self.centered_test:
+                settings = centered_panel(settings,self.centered_test)
             if relay:
                 move = message.get('dmd_delta',[0,0])
                 if not isinstance(move,list) or len(move)!=2 or any(type(v) is not int for v in move):
@@ -597,8 +678,7 @@ class HolographyController(QtCore.QObject):
                     for axis,v in zip('XY',move):
                         settings['dmdOffset'+axis+'SpinBox'] += v
                 # Keep the auxiliary imaging lens in fixed panel coordinates, including the drift check.
-                for suffix in ('RotationSpinBox','HorizontalFlipCheckBox','VerticalFlipCheckBox','OffsetXSpinBox','OffsetYSpinBox'):
-                    settings['slm2'+suffix] = 0
+                settings = centered_panel(settings,'slm2',native=True)
             if 'panel_delta' in message:
                 delta = message['panel_delta']
                 if not aligning or not isinstance(delta,dict) or len(delta)!=1:
@@ -683,9 +763,6 @@ class HolographyController(QtCore.QObject):
         if not self.active:
             return
         self.stopping = True
-        if isinstance(self.capture_task, DmdImagingTask) and self.capture_task.isFinished():
-            self.finish_imaging()
-            return
         if self.point_selection is not None:
             self.point_selection.finish()
         if self.capture_task is not None:
@@ -703,9 +780,13 @@ class HolographyController(QtCore.QObject):
 
     def restore_hardware(self, original):
         error = ''
+        key,self.centered_test = self.centered_test,None
+        previous = self.window.inputs.tests.pop(key,None) if key and self.window.paths[key] else None
         try:
             self.bridge.restore(original)
         except Exception as exc:
+            if previous:
+                self.window.inputs.tests[key] = previous
             error = '恢复显示失败：'+str(exc)
         if self.window.camera is not None:
             self.window.camera.submit('parameters',original['ccdExposureSpinBox'],
@@ -748,6 +829,8 @@ class HolographyController(QtCore.QObject):
         if self.config and self.config.operation == 'alignment' and self.root and (self.root/'coordinates.json').is_file():
             try:
                 coordinates = json.loads((self.root/'coordinates.json').read_text(encoding='utf-8'))
+                if coordinates.get('reference_focus'):
+                    self.dmd_focus_hint = coordinates['reference_focus']['selected_mm']
                 self.window.ccd_detail.geometry_overlay.remember_coordinates(coordinates)
             except (OSError,ValueError,KeyError,TypeError) as exc:
                 self.log('补偿前坐标无法显示：'+str(exc))
@@ -836,6 +919,38 @@ class HolographyController(QtCore.QObject):
             raise ValueError('无效的面板方向补偿。')
         return values
 
+    @contextmanager
+    def applied_panel_settings(self, original, changes, devices):
+        w = self.window
+        def fields(values):
+            for field in changes:
+                widget = getattr(w,field)
+                with QtCore.QSignalBlocker(widget):
+                    if field.endswith("CheckBox"):
+                        widget.setChecked(values[field])
+                    else:
+                        widget.setValue(values[field])
+            if w.settings is not None:
+                w.settings.update({field:values[field] for field in changes})
+        fields(changes)
+        try:
+            for key in devices:
+                w.inputs.restore_display(key,{**original,**changes})
+            yield
+        except Exception as exc:
+            fields(original)
+            errors = []
+            for key in devices:
+                try:
+                    w.inputs.restore_display(key,original)
+                except Exception as rollback:
+                    errors.append(f'{key}：{rollback}')
+            if errors:
+                self.pending_alignment = None
+                self.dialog.update_controls()
+                raise RuntimeError('补偿应用失败，设备恢复未确认：'+'，'.join(errors)) from exc
+            raise
+
     def apply_alignment(self):
         from PyQt5 import QtWidgets
         from ..holography.geometry import geometry_hardware
@@ -855,7 +970,7 @@ class HolographyController(QtCore.QObject):
         current = self.dialog.values().resolve_target_size()
         for field in ('mode','wavelength_nm','gray_inverted','inter_slm_mm','slm1_distance_mm','slm2_distance_mm','target_width_um',
                       'target_height_um','slm1_width','slm1_height','slm2_width','slm2_height','slm1_pitch_um',
-                      'slm2_pitch_um','slm1_lut_source','slm2_lut_source','lut_profiles','reference_width','reference_height','align_dmd_width','align_dmd_height','align_tolerance_px','align_edge_margin','align_step','focus_range_percent','focus_coarse_step_mm','focus_fine_step_mm','array_count',
+                      'slm2_pitch_um','slm1_lut_source','slm2_lut_source','lut_profiles','reference_width','reference_height','align_dmd_width','align_dmd_height','align_tolerance_px','align_edge_margin','align_step','dmd_focus_range_percent','dmd_focus_coarse_step_mm','dmd_focus_fine_step_mm','focus_range_percent','focus_coarse_step_mm','focus_fine_step_mm','array_count',
                       'array_mode','geometry_search_roi','geometry_auto_exposure','geometry_exposure_target','camera_white','array_focus_scan'):
             if getattr(current,field)!=getattr(self.config,field):
                 raise ValueError('光路或参考图案参数已改变，请重新测量。')
@@ -904,45 +1019,22 @@ class HolographyController(QtCore.QObject):
                     setattr(layer,key+'_distance_mm',row['focus_distance_mm'])
                 profiles[key] = row['geometry']
                 validate_profile(profiles[key],layer,hardware=expected)
-        def fields(values):
-            for field in changes:
-                widget = getattr(w,field)
-                with QtCore.QSignalBlocker(widget):
-                    if field.endswith("CheckBox"):
-                        widget.setChecked(values[field])
-                    else:
-                        widget.setValue(values[field])
-            if w.settings is not None:
-                w.settings.update({field:values[field] for field in changes})
         previous_hashes = {key:p['hardware'].get('dmd_sha256') for key,p in profiles.items()}
-        fields(changes)
         try:
-            for key in devices:
-                w.inputs.restore_display(key,{**original,**changes})
-            if any(dmd_move):
-                signature = self.hardware_signature()
-                for profile in profiles.values():
-                    profile['hardware']['dmd_sha256'] = signature['dmd_sha256']
-            path = self.alignment_result
-            temp = path.with_suffix('.tmp')
-            status = 'partial_applied' if result.get('aligned') is False else 'applied'
-            temp.write_text(json.dumps(dict(result,status=status),ensure_ascii=False,indent=2),encoding='utf-8')
-            temp.replace(path)
+            with self.applied_panel_settings(original,changes,devices):
+                if any(dmd_move):
+                    signature = self.hardware_signature()
+                    for profile in profiles.values():
+                        profile['hardware']['dmd_sha256'] = signature['dmd_sha256']
+                path = self.alignment_result
+                temp = path.with_suffix('.tmp')
+                status = 'partial_applied' if result.get('aligned') is False else 'applied'
+                temp.write_text(json.dumps(dict(result,status=status),ensure_ascii=False,indent=2),encoding='utf-8')
+                temp.replace(path)
         except Exception as exc:
             if any(dmd_move):
                 for key,profile in profiles.items():
                     profile['hardware']['dmd_sha256'] = previous_hashes[key]
-            fields(original)
-            errors = []
-            for key in devices:
-                try:
-                    w.inputs.restore_display(key,original)
-                except Exception as rollback:
-                    errors.append(f'{key}：{rollback}')
-            if errors:
-                self.pending_alignment = None
-                self.dialog.update_controls()
-                raise RuntimeError('补偿应用失败，设备恢复未确认：'+'，'.join(errors)) from exc
             raise
         self.pending_alignment = None
         w.ccd_detail.geometry_overlay.alignment_applied(result,current)

@@ -34,15 +34,21 @@ def brightness(raw, white, roi=None, *, dark=0., lut=False, bright_pixels=1):
     return max(0., (peak-dark)/(white-dark)), float(np.mean(image>=white*.99))
 
 
-def prepare_exposure(capture, phases, current, limits, white, target, roi, record, *, purpose=None, dark=0., config=None):
+def prepare_exposure(capture, phases, current, limits, white, target, roi, record, *, purpose=None, dark=0., config=None, dark_phase=None):
     if not limits or len(limits)<2 or not 0<limits[0]<=limits[1]:
         raise ValueError('自动准备曝光需要 SDK 提供曝光范围；当前相机请使用手动曝光。')
     lower,upper=map(float,limits[:2])
     # Very long exposures cannot finish the existing capture transaction.
     exposure=float(np.clip(current,lower,upper));stable=0
+    bright_count = max(4,(config.array_count or 25) if config else 25)
     for iteration in range(14):
         metrics=[];actual=[]
         for index,phase in enumerate(phases):
+            name = f'exposure_{iteration:02d}_{index:02d}'
+            background = None
+            if dark_phase is not None:
+                background,bg_exposure = capture(dark_phase,name+'_dark',exposure)
+                verify_locked_exposure(exposure,bg_exposure)
             raw,readback=capture(phase,f'exposure_{iteration:02d}_{index:02d}',exposure)
             # The first capture can resolve a missing SDK depth and rescale black.
             if config is not None:
@@ -52,7 +58,20 @@ def prepare_exposure(capture, phases, current, limits, white, target, roi, recor
             # bright pixels while still counting clipping on the unfiltered image.
             peak,saturated=brightness(raw,white,roi,dark=dark,lut=purpose=='lut',
                                       bright_pixels=25 if purpose=='reference' else 1)
-            metrics.append({'peak_fraction':peak,'saturated_fraction':saturated})
+            metric = dict(saturated_fraction=saturated)
+            if background is not None:
+                signal = gray_channel(raw).astype(np.float32)-gray_channel(background)
+                filtered = cv2.GaussianBlur(signal,(3,3),.6).ravel()
+                rank = min(filtered.size,bright_count)
+                filtered.partition(-rank)
+                contrast = max(0.,float(filtered[-rank])/white)
+                # Reserve headroom in a foggy frame even when nominal focus is weak.
+                metric.update(signal_fraction=contrast,raw_peak_fraction=peak)
+                peak = max(contrast,peak*target/.82)
+                if np.count_nonzero(gray_channel(raw)>=.99*white)>=bright_count:
+                    peak = max(peak,.99)
+            metric['peak_fraction'] = peak
+            metrics.append(metric)
             if readback is None:
                 raise ValueError('未收到实际曝光读回值，请核对采集程序。')
             actual.append(float(readback))
@@ -92,7 +111,7 @@ def prepare_exposure(capture, phases, current, limits, white, target, roi, recor
     raise ExposureNotReady('自动曝光在限定次数内未稳定；采集记录已保留，请检查光源稳定性或使用手动曝光。')
 
 
-def lock_array_exposure(config, job, folder, capture, patterns, emit):
+def lock_array_exposure(config, job, folder, capture, patterns, emit, *, dark_phase=None):
     """Probe and lock once per measurement stage, before collecting its data."""
     lut = config.operation == 'lut'
     reference = config.operation == 'alignment' and config.mode == 'dual'
@@ -118,7 +137,7 @@ def lock_array_exposure(config, job, folder, capture, patterns, emit):
     exposure = prepare_exposure(capture, patterns,
         camera['exposure'], limits,
         config.camera_white,.65 if lut else config.geometry_exposure_target,roi,
-        record, purpose='lut' if lut else 'reference' if reference else 'array', config=config)
+        record, purpose='lut' if lut else 'reference' if reference else 'array', config=config,dark_phase=dark_phase)
     label = 'LUT' if lut else 'DMD 辅助成像基准' if reference else config.mode.upper()+' 点阵'
     emit('log',message=f'{label}锁定曝光 {exposure:g} μs。')
     return exposure
@@ -156,8 +175,23 @@ class ArrayFrame:
         x,y = np.rint(center).astype(int)
         def region(r):
             return np.s_[max(0,y-r):y+r+1, max(0,x-r):x+r+1]
-        if self.raw[region(radius)].max() < self.white*.99:
+        core = region(radius)
+        clipped = self.raw[core] >= self.white*.99
+        if not clipped.any():
             return center
+        # A single clipped sample in a narrow spot still has measurable wings.
+        # Require a supported core and an independent, consistent wing centroid.
+        if clipped.sum() == 1 and clipped.shape == (2*radius+1, 2*radius+1):
+            patch = self.raw[core].astype(float)-self.background[core]
+            signal = patch-np.median(np.r_[patch[0],patch[-1],patch[1:-1,0],patch[1:-1,-1]])
+            wings = np.maximum(signal-.15*signal.max(),0.)
+            wings[clipped] = 0.
+            wy,wx = np.nonzero(wings)
+            if len(wx)>=4 and wx.min()<radius<wx.max() and wy.min()<radius<wy.max():
+                centroid = np.average(np.column_stack((wx,wy)),axis=0,weights=wings[wy,wx])+[x-radius,y-radius]
+                if np.linalg.norm(centroid-center) <= min(1.,self.config.geometry_spot_stability):
+                    self.report['recovered'] += 1
+                    return centroid
         area = region(2*radius+4)
         try:
             xy = locate_spot(self.raw[area], self.background[area], self.white,

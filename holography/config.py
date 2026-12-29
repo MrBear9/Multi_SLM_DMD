@@ -115,6 +115,9 @@ class HolographyConfig:
     geometry_probe: str = 'focus'
     geometry_auto_exposure: bool = False
     array_focus_scan: bool = False
+    dmd_focus_range_percent: float = 30.
+    dmd_focus_coarse_step_mm: float = .5
+    dmd_focus_fine_step_mm: float = .05
     focus_range_percent: float = 20.
     focus_coarse_step_mm: float = 2.
     focus_fine_step_mm: float = .1

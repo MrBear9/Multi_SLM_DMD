@@ -70,8 +70,14 @@ class CaptureExport(QtCore.QObject):
         settings = imaging.settings if imaging else w.settings or read_values(w)
         if not settings['saveManifestCheckBox']:
             return
-        offsets = {key: [settings[key+'Offset'+axis+'SpinBox'] for axis in 'XY'] for key in w.devices}
-        regions = dict(w.ccd_detail.geometry_overlay.regions)
+        offsets = {}
+        for key in w.devices:
+            values = settings
+            if not imaging and key in w.inputs.tests:
+                values = w.inputs.test_values(key,settings,w.inputs.tests[key][0])
+            offsets[key] = [values[key+'Offset'+axis+'SpinBox'] for axis in 'XY']
+        overlay = w.ccd_detail.geometry_overlay
+        regions = {key:r for key,r in overlay.regions.items() if key not in overlay.unconfirmed}
         if imaging:
             # The held frame has its own DMD measurement, even when matching failed.
             regions.pop('dmd', None)

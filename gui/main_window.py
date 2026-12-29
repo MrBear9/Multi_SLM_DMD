@@ -69,6 +69,10 @@ class MainWindow(QtWidgets.QMainWindow):
         super().__init__()
         uic.loadUi(str(TOOLS_ROOT / 'ui' / 'MainWindow.ui'), self)
         self.device_sections = setup_configuration_sections(self)
+        self.preview_contrast = QtWidgets.QAction('增强 CCD 预览对比度',self,checkable=True)
+        for widget in (self.ccdPreviewLabel,self.ccdZoomComboBox):
+            widget.setContextMenuPolicy(QtCore.Qt.ActionsContextMenu)
+            widget.addAction(self.preview_contrast)
         for key in DISPLAY_KEYS:
             self.setup_panel_fill(key)
         self._configuration_editors = editors(self)
@@ -97,9 +101,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.preview_fps_frames = 0
         self.settings = None
         self.sync_capture_request = None
+        self.batch_exposure = None
         self.capture_inputs = set()
         self.camera_parameters = {}
         self.camera_preview_packet = None
+        self.next_meter_region_check = 0.
         self.remembered_cameras = {}
         self.disconnected_camera_fields = {}
         self.holography = HolographyController(self)
@@ -168,6 +174,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 else:
                     mode = getattr(self, key + 'PreviewModeComboBox')
                     spin.valueChanged.connect(lambda _, mode=mode: mode.setCurrentIndex(1))
+        self.synchronizeSlmsCheckBox.toggled.connect(self.update_actions)
         self.synchronizeDmdCcdCheckBox.toggled.connect(self.capture_sync_changed)
         self.slmCaptureSourceComboBox.currentIndexChanged.connect(self.slm_capture_sync_changed)
         self.ccdApplyParametersButton.clicked.connect(partial(self.guard, self.apply_camera_parameters))
@@ -926,6 +933,10 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         group = linked or self.group_for(key)
         source = self.capture_source()
+        if not linked and source=='dmd' and key=='dmd':
+            active = tuple(k for k in DISPLAY_KEYS if k in self.devices and self.paths[k])
+            if len(active)>1:
+                return self.play_linked(active)
         if not linked and source in group:
             # Include modulators already playing when the capture source starts.
             active = set(group)
@@ -958,8 +969,21 @@ class MainWindow(QtWidgets.QMainWindow):
         index = self.indices[master]
         if index == len(self.paths[master]) - 1:
             index = 0
+        index = self.retry_indices.get(master,index)
+        if source in group and self.ccdAutoExposureCheckBox.isChecked():
+            try:
+                self.require_capture_sync_ready()
+                self.show_frame(master,index,capture=False)
+                self.holography.prepare_batch(master,partial(self.begin_playback,master,index,linked,group))
+            except Exception:
+                self.pause(master)
+                raise
+            return
+        self.begin_playback(master,index,linked,group)
+
+    def begin_playback(self,master,index,linked,group):
         try:
-            self.show_frame(master, self.retry_indices.get(master, index), capture=True)
+            self.show_frame(master,index,capture=True)
         except Exception:
             self.pause(master)
             raise
@@ -993,6 +1017,8 @@ class MainWindow(QtWidgets.QMainWindow):
             targets = self.inputs.group(key)
         for target in targets:
             self.timers[target].stop()
+        if self.batch_exposure and self.batch_exposure[0] in targets:
+            self.restore_batch_exposure()
         if (self.sync_capture_request is not None
                 and self.sync_capture_request.metadata['capture_source'] in targets):
             self.cancel_sync_capture()
@@ -1034,14 +1060,21 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def play_linked(self, active):
         source = self.capture_source()
-        if self.synchronizeSlmsCheckBox.isChecked() and len(active) == 3:
-            self.validate_pairs()
         count = max(len(self.paths[k]) for k in active)
         if any(len(self.paths[k]) not in (1, count) for k in active):
             sizes = '，'.join(f'{k.upper()} {len(self.paths[k])} 张' for k in active)
             raise ValueError(f'联合播放要求多张序列数量一致，单张可固定。当前为 {sizes}。')
         if source and len(self.paths[source]) != count:
             raise ValueError('采集命名来源只有一张图，请选择播放多张图的设备作为同步采集来源。')
+        if source:
+            names = [p.stem.casefold() for p in self.paths[source]]
+            for key in active:
+                if key != source and len(self.paths[key]) > 1:
+                    for index,(name,path) in enumerate(zip(names,self.paths[key]),1):
+                        if path.stem.casefold() != name:
+                            raise ValueError(f'同步采集第 {index} 张名称不匹配：{source.upper()} {name} / {key.upper()} {path.stem}')
+        elif self.synchronizeSlmsCheckBox.isChecked() and len(active)==3 and all(len(self.paths[k])>1 for k in ('slm1','slm2')):
+            self.validate_pairs()
         # The timer owner must have the whole sequence. Prefer DMD on ties.
         master = next(k for k in active if len(self.paths[k]) == count)
         self.play(master, linked=(master,) + tuple(k for k in active if k != master))
@@ -1054,6 +1087,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def stop_device_activity(self):
         self.linked_displays = ()
         self.cancel_sync_capture()
+        self.restore_batch_exposure()
         if self.holography.hardware_active:
             self.holography.cancel()
         for timer in self.timers.values():
@@ -1071,6 +1105,13 @@ class MainWindow(QtWidgets.QMainWindow):
             self.camera.submit('record_stop')
         if hasattr(self, 'poll_timer'):
             self.update_actions()
+
+    def restore_batch_exposure(self):
+        if self.batch_exposure:
+            _,settings,_ = self.batch_exposure
+            self.batch_exposure = None
+            if self.camera is not None:
+                self.camera.submit('parameters',settings['ccdExposureSpinBox'],settings['ccdGainSpinBox'],True)
 
     def apply_offset(self, key='slm2'):
         if not self.transform_editable(key):
@@ -1238,7 +1279,10 @@ class MainWindow(QtWidgets.QMainWindow):
         if request is None or request.metadata['capture_id'] != capture_id:
             return  # Ignore manual captures and late results from cancelled runs.
         self.sync_capture_request = None
-        if not success:
+        if success:
+            self.ccdFramesReceivedLabel.setToolTip(f'最近同步采集：{request.path.name}')
+            self.statusBar().showMessage(f'同步采集已保存 · {request.path.name}')
+        else:
             self.pause(request.metadata['capture_master'])
             device = 'DMD' if request.metadata['capture_source'] == 'dmd' else 'SLM'
             self.on_camera_warning(f'{device} 同步采集已停止：{message}')
@@ -1275,7 +1319,11 @@ class MainWindow(QtWidgets.QMainWindow):
             raise ValueError('CCD 尚未就绪。')
         settings = self.settings
         settle = self.slmCaptureSettleSpinBox.value() if automatic else 0
-        after = time.monotonic() + settle
+        submitted = time.monotonic()
+        # At zero use one sensor exposure and at least one display refresh as a settling floor.
+        if automatic and settle < .000001:
+            settle = max(1/60,self.ccdExposureSpinBox.value()/1e6)
+        after = submitted + settle
         deadline = after + max(5, camera_value(settings, 'TimeoutSpinBox', 500) / 1000,
                                3 * self.ccdExposureSpinBox.value() / 1e6 + 1)
         metadata = {'experiment': settings['sessionNameEdit'], 'demo': self.demo, 'automatic': automatic,
@@ -1290,7 +1338,9 @@ class MainWindow(QtWidgets.QMainWindow):
                             capture_id=uuid4().hex,
                             source_file=str(self.paths[source][self.indices[source]]),
                             discard_after_settle=1,
-                            settle_seconds=settle)
+                            displays_submitted_monotonic=submitted, capture_after_monotonic=after, settle_seconds=settle)
+            if self.batch_exposure:
+                metadata['locked_exposure_us'] = self.batch_exposure[2]
         output = input_path(settings['outputDirectoryEdit']) / filename if destination is None else Path(destination)
         request = CaptureRequest(output, after,
                                  settings['overwriteCheckBox'] if overwrite is None else overwrite,
@@ -1370,12 +1420,22 @@ class MainWindow(QtWidgets.QMainWindow):
         if packet is None:
             return
         image, metadata, raw = packet
+        if self.preview_contrast.isChecked() and raw is not None:
+            sample = raw[::max(1,raw.shape[0]//180),::max(1,raw.shape[1]//240)]
+            if sample.ndim==3:
+                sample = sample[...,:3]
+            low,high = np.percentile(sample,[1,99.9])
+            if high>low:
+                metadata = dict(metadata,preview_range=(float(low),float(high)))
         self.received_frames += 1
         self.camera_preview_packet = (image, metadata)
         if metadata.get('auto') and self.camera_parameters.get('auto'):
             self.camera_parameters.update(exposure=metadata['exposure'], gain=metadata['gain'])
         self.inputs.preview.update(self, raw, metadata)
         self.ccd_detail.receive(raw, metadata)
+        if self.camera_parameters.get('auto') and time.monotonic() >= self.next_meter_region_check:
+            self.camera.meter_region = self.ccd_detail.geometry_overlay.exposure_region()
+            self.next_meter_region_check = time.monotonic() + .5
         self.refresh_preview('ccd')
         self.toupcam.acquisition_fps = metadata.get('acquisition_fps')
         self.preview_fps_frames += 1
@@ -1526,7 +1586,8 @@ class MainWindow(QtWidgets.QMainWindow):
             and not (self.linked_displays or capturing or self.disconnecting or transferring)
             and not (waiting and (sync_capture or slm_source)))
         self.stopAllButton.setEnabled(running or self.recording or self.recording_pending or transferring or (network is not None and network.ready))
-        self.synchronizeSlmsCheckBox.setEnabled(not busy and not running)
+        self.synchronizeSlmsCheckBox.setEnabled(not (running or capturing or waiting or self.disconnecting or transferring)
+            and (not busy or all(k in self.devices for k in ('slm1','slm2'))))
         self.synchronizeDmdCcdCheckBox.setEnabled(
             self.device_enabled('dmd') and self.device_enabled('ccd')
             and not running and not waiting and not self.disconnecting and not transferring)
