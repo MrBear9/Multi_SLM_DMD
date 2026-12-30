@@ -65,6 +65,14 @@ class HolographySettings(QtCore.QObject):
         self.preview_timer = QtCore.QTimer(self)
         self.preview_timer.setSingleShot(True)
         self.preview_timer.timeout.connect(self.update_target)
+        # Keep the editable optical presets intact while displaying file-derived dimensions.
+        self.task_dimensions = []
+        for field in (u.output_width, u.output_height):
+            grid = u.samplingParametersGrid
+            label = QtWidgets.QLabel(u)
+            grid.addWidget(label, *grid.getItemPosition(grid.indexOf(field)))
+            label.hide()
+            self.task_dimensions.append(label)
         for key, (name, choices) in CONTROLS.items():
             control = getattr(u,name)
             signal = control.currentIndexChanged if choices else control.valueChanged
@@ -202,10 +210,8 @@ class HolographySettings(QtCore.QObject):
             u.targetSizeFormulaLabel.setText(pixel_note + prefix +
                 f'目标 {config.target_width_um:g} × {config.target_height_um:g} μm '
                 f'（{config.target_width_um/1000:g} × {config.target_height_um/1000:g} mm）')
-            u.targetSamplingLabel.setText(
-                f'目标计算：{config.output_width}×{config.output_height}；'
-                f'目标采样：{config.target_width_um/config.output_width:.4g}×'
-                f'{config.target_height_um/config.output_height:.4g} μm')
+            if not config.native_image and config.operation != 'direct':
+                self.show_sampling(config)
             mag = config.relay_magnification if config.camera_optical_path == 'relay' else 1.
             px = config.sensor_pitch_x_um*config.binning_x/max(mag,1e-9)
             py = config.sensor_pitch_y_um*config.binning_y/max(mag,1e-9)
@@ -659,11 +665,42 @@ class HolographySettings(QtCore.QObject):
         h,w = array.shape
         return QtGui.QPixmap.fromImage(QtGui.QImage(array.data,w,h,array.strides[0],QtGui.QImage.Format_Grayscale8).copy())
 
+    def show_sampling(self, config, error=None):
+        u = self.ui
+        direct = config.operation == 'direct'
+        automatic = config.native_image or direct
+        width, height = config.output_width, config.output_height
+        source = '光路设置'
+        if automatic and error:
+            width = height = '—'
+            note = error
+        elif direct:
+            from ..holography.direct_plan import training_shape
+            height, width = training_shape(config)
+            source = {'full':'目标原图', 'center':'中心 ROI', 'configured':'光路设置的相位范围'}[config.image_region]
+            note = f'本次训练范围：{width}×{height} px · 来源：{source}'
+        else:
+            if config.native_image:
+                source = '目标原图'
+                if config.image_region == 'center':
+                    source += f'（仅优化中心 ROI {config.direct_roi_width}×{config.direct_roi_height} px）'
+            extent_x, extent_y = config.output_extent()
+            note = (f'本次目标计算：{width}×{height} px · 来源：{source} · '
+                    f'目标采样：{extent_x/width:.4g}×{extent_y/height:.4g} μm')
+        for field, label, value in zip((u.output_width,u.output_height),self.task_dimensions,(width,height)):
+            field.setVisible(not automatic)
+            label.setVisible(automatic)
+            label.setText(str(value))
+        u.matchTargetButton.setVisible(not automatic)
+        u.targetSamplingLabel.setText(note)
+
     def update_target(self):
         u = self.ui
+        config = None
         try:
             config = u.values().resolve_target_size()
             if not config.target and (config.operation=='direct' or config.target_kind=='file'):
+                self.show_sampling(config, '等待选择全息目标图像')
                 u.inputImageSizeDisplay.clear()
                 u.pixmaps.pop('input',None)
                 u.pixmaps.pop('adapted',None)
@@ -687,8 +724,11 @@ class HolographySettings(QtCore.QObject):
                     painter.end()
                 elif config.image_region == 'configured' and config.operation in ('generate','feedback') and not config.seed_result:
                     note += f' · 光路输出 {config.output_width} × {config.output_height} px'
+                elif config.operation == 'generate' and config.native_image:
+                    note += ' · 相位按原图尺寸输出'
                 u.inputImageSizeDisplay.setText(note)
                 u.pixmaps['input'] = pix
+            self.show_sampling(config)
             if config.operation == 'direct' or (config.operation == 'feedback' and config.seed_result):
                 from ..holography.direct_plan import direct_target,training_shape
                 from ..holography.target_registration import seed_record,seed_sampling,feedback_target
@@ -715,7 +755,10 @@ class HolographySettings(QtCore.QObject):
                 u.pixmaps['input']=self.pixmap(prepare_target(preview_config)*255)
             u.pixmaps['adapted'] = self.pixmap(prepare_target(preview_config)*255)
         except (OSError,ValueError,ZeroDivisionError,TypeError,KeyError) as exc:
-            u.inputImageSizeDisplay.setText(str(exc) if isinstance(exc,ValueError) else '未读取到有效图像')
+            message = str(exc) if isinstance(exc,ValueError) else '未读取到有效图像'
+            if config is not None:
+                self.show_sampling(config, message)
+            u.inputImageSizeDisplay.setText(message)
             u.pixmaps.pop('input',None)
             u.pixmaps.pop('adapted',None)
         u.refresh_previews()

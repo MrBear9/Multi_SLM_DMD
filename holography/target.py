@@ -26,7 +26,18 @@ def image_job(config):
         if rw > pw or rh > ph:
             raise ValueError(f'重建范围 {rw}×{rh} 超出相位面 {pw}×{ph}，请选择中心 ROI 或扩大相位面。')
         return replace(config, direct_center_roi=(rw, rh) != (pw, ph), direct_roi_width=rw, direct_roi_height=rh)
-    return replace(config, output_width=width, output_height=height)
+    job = replace(config, output_width=width, output_height=height)
+    if job.operation == 'generate' and job.image_region == 'full':
+        if not (8 <= width <= 1920 and 8 <= height <= 1080):
+            raise ValueError(f'整图相位 {width}×{height} 超出 SLM 支持范围（最小 8×8，最大 1920×1080）。可选择中心 ROI 或光路设置。')
+        for key in job.active_slms:
+            for axis, size in (('width', width), ('height', height)):
+                controls = f'{key}_controls_{axis}'
+                if getattr(job, controls) == getattr(job, f'{key}_{axis}'):
+                    setattr(job, controls, size)
+                setattr(job, f'{key}_{axis}', size)
+        job.resolve_target_size()
+    return job
 
 
 def image_slices(config):
